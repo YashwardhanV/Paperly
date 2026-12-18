@@ -1,0 +1,37 @@
+add_executable(paperly_store_test store_test.cpp)
+target_link_libraries(paperly_store_test PRIVATE paperly_store)
+paperly_first_party(paperly_store_test)
+add_test(NAME store_capture COMMAND paperly_store_test)
+
+add_executable(paperly_migration_test migration_test.cpp)
+target_compile_definitions(paperly_migration_test PRIVATE NOMINMAX)
+target_link_libraries(paperly_migration_test PRIVATE paperly_store)
+paperly_first_party(paperly_migration_test)
+add_test(NAME phase_one_migration
+         COMMAND paperly_migration_test "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/phase_one.sql")
+
+add_executable(paperly_surface_test surface_test.cpp ../src/win/surface.cpp ../src/win/text.cpp)
+target_include_directories(paperly_surface_test PRIVATE ../src/win)
+target_compile_definitions(paperly_surface_test PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
+target_link_libraries(paperly_surface_test PRIVATE paperly_store comdlg32 ole32 oleacc oleaut32 gdiplus uuid shell32 user32 gdi32)
+paperly_first_party(paperly_surface_test)
+add_test(NAME writing_surface COMMAND paperly_surface_test)
+
+add_executable(paperly_library_test library_test.cpp)
+target_link_libraries(paperly_library_test PRIVATE paperly_store)
+paperly_first_party(paperly_library_test)
+add_test(NAME phase_four_library COMMAND paperly_library_test)
+
+add_executable(paperly_motion_test motion_test.cpp)
+target_include_directories(paperly_motion_test PRIVATE ../src/win)
+target_compile_definitions(paperly_motion_test PRIVATE UNICODE _UNICODE NOMINMAX)
+target_link_libraries(paperly_motion_test PRIVATE paperly_store)
+paperly_first_party(paperly_motion_test)
+add_test(NAME phase_five_motion COMMAND paperly_motion_test)
+
+add_executable(paperly_export_test export_test.cpp ../src/win/text.cpp)
+target_include_directories(paperly_export_test PRIVATE ../src/win)
+target_compile_definitions(paperly_export_test PRIVATE UNICODE _UNICODE NOMINMAX)
+target_link_libraries(paperly_export_test PRIVATE paperly_export comdlg32 ole32 uuid shell32 user32)
+paperly_first_party(paperly_export_test)
+add_test(NAME phase_six_export COMMAND paperly_export_test)

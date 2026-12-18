@@ -1,0 +1,294 @@
+#include "store.h"
+#include "document_store.h"
+#include "library_file.h"
+#include "sqlite.h"
+
+#include <algorithm>
+#include <tuple>
+
+namespace paperly {
+using sql::Statement;
+namespace {
+void reorder(sqlite3* db, NoteId id, bool notebook, bool up) {
+    const std::string table = notebook ? "notebooks" : "notes";
+    const std::string condition = notebook ? "a.id<>1 AND b.id<>1" :
+        "a.notebook_id=b.notebook_id AND a.deleted_utc IS NULL AND b.deleted_utc IS NULL";
+    const auto sql = "SELECT a.sort_key,b.id,b.sort_key FROM " + table + " a JOIN " + table +
+        " b ON " + condition + " WHERE a.id=? AND (b.sort_key,b.id)" +
+        (up ? "<" : ">") + "(a.sort_key,a.id) ORDER BY " +
+        (up ? "b.sort_key DESC,b.id DESC" : "b.sort_key,b.id") + " LIMIT 1";
+    Statement adjacent(db, sql.c_str());
+    adjacent.bind(1,id);
+    if (!adjacent.next()) return;
+    Statement swap(db, ("UPDATE " + table + " SET sort_key=CASE id WHEN ?1 THEN ?2 ELSE ?3 END "
+                       "WHERE id IN (?1,?4)").c_str());
+    swap.bind(1,id);
+    swap.bind(2,adjacent.number(2));
+    swap.bind(3,adjacent.number(0));
+    swap.bind(4,adjacent.number(1));
+    swap.next();
+}
+
+void update(sqlite3* db, const char* sql, NoteId id, NoteId other = 0) {
+    Statement write(db,sql);
+    write.bind(1,id);
+    if (other) write.bind(2,other);
+    write.next();
+    if (!sqlite3_changes(db)) throw StoreError(StoreProblem::conflict);
+}
+
+std::string expression(const LibraryQuery& query) {
+    std::string result;
+    // Each whitespace-delimited term is a quoted FTS phrase, including operators.
+    for (auto i = query.text.find_first_not_of(" \t\r\n"); i != std::string::npos;) {
+        const auto end = query.text.find_first_of(" \t\r\n",i);
+        if (!result.empty()) result += " AND ";
+        result += '"';
+        for (const auto c : query.text.substr(i,end-i)) {
+            if (c == '"') result += '"';
+            result += c;
+        }
+        result += query.mode == SearchMode::prefix ? "\"*" : "\"";
+        i = query.text.find_first_not_of(" \t\r\n",end);
+    }
+    return result;
+}
+
+std::string filter(const LibraryQuery& query) {
+    if (query.notebook < 0) return "n.deleted_utc IS NOT NULL";
+    if (!query.notebook) return "n.deleted_utc IS NULL";
+    return "n.deleted_utc IS NULL AND n.notebook_id=" + std::to_string(query.notebook);
+}
+
+constexpr auto columns = "n.id,n.notebook_id,coalesce(n.manual_title,n.derived_title),k.title,n.rev,";
+constexpr auto joinBook = " JOIN notebooks k ON k.id=n.notebook_id ";
+constexpr unsigned searchSize = 25;
+Hit hit(Statement& row, Cursor cursor) {
+    Hit h{row.number(0),row.number(1),cursor.source ? cursor.id : 0,row.string(2),row.string(3),cursor};
+    h.revision = row.number(4);
+    return h;
+}
+
+void excerpt(Hit& h, const std::u16string& value, std::size_t at, std::size_t length) {
+    if (at == std::u16string::npos || at > value.size()) return;
+    h.offset = static_cast<int>(at);
+    // A prefix can match a multi-megabyte unbroken line. Keep results bounded.
+    auto marked = std::min<std::size_t>(length,1024);
+    if (at + marked < value.size() && value[at+marked] >= 0xdc00 && value[at+marked] <= 0xdfff) --marked;
+    h.match = value.substr(at,marked);
+    auto begin = at > 24 ? at - 24 : 0;
+    auto end = std::min(value.size(),begin+112);
+    auto low = [&](std::size_t i) { return i < value.size() && value[i] >= 0xdc00 && value[i] <= 0xdfff; };
+    if (low(begin)) --begin;
+    if (low(end)) ++end;
+    if (begin) h.excerpt = u"…";
+    h.excerpt.append(value,begin,end-begin);
+    if (end < value.size()) h.excerpt += u"…";
+}
+
+void titles(sqlite3* db, const LibraryQuery& query, Page& page) {
+    const std::string key = query.notebook > 0 ? "n.sort_key" : "-n.activity";
+    auto sql = std::string("SELECT ") + columns + key + " FROM notes n" + joinBook + "WHERE " + filter(query);
+    if (query.after.id) sql += " AND (" + key + ",n.id)>(?1,?2)";
+    sql += " ORDER BY " + std::string(query.notebook > 0 ? "n.sort_key" : "n.activity DESC") + ",n.id LIMIT 51";
+    Statement row(db,sql.c_str());
+    if (query.after.id) {
+        row.bind(1,query.after.key);
+        row.bind(2,query.after.id);
+    }
+    while (row.next()) page.hits.push_back(hit(row,{row.number(5),0,row.number(0)}));
+}
+
+void search(sqlite3* db, const LibraryQuery& q, Page& page, int source, const Progress& progress) {
+    const bool literal = q.mode == SearchMode::literal;
+    const std::string fts = source ? "block_fts" : "title_fts";
+    const std::string id = source ? "b.id" : "n.id";
+    const std::string content = source ? "b.text_utf8" : "coalesce(n.manual_title,n.derived_title)";
+    // Force a rowid walk for the slow scan. A temp sort of the matching
+    // paragraph text would defeat both early termination and the memory bound.
+    const std::string tables = source ? "blocks b NOT INDEXED CROSS JOIN notes n ON n.id=b.note_id" : "notes n NOT INDEXED";
+    const auto base = std::string("SELECT ") + columns + id + ",";
+    if (literal) {
+        if (source < q.after.source || page.hits.size() > searchSize) return;
+        // Read at most one paragraph at a time. The cursor continues after the last displayed match.
+        const auto sql = base + "instr(" + content + ",?1),CASE WHEN instr(" + content + ",?1) THEN " +
+            content + " END FROM " + tables + joinBook + "WHERE " + filter(q) + " AND " + id +
+            ">?2 ORDER BY " + id;
+        Statement row(db,sql.c_str());
+        row.bind(1,q.text);
+        row.bind(2,q.after.source == source ? q.after.id : 0);
+        Statement needle(db,"SELECT ?");
+        needle.bind(1,q.text);
+        needle.next();
+        const auto value = needle.units(0);
+        int scanned{};
+        while (row.next()) {
+            if (++scanned % 512 == 0 && progress) progress(scanned,static_cast<int>(page.hits.size()));
+            if (!row.number(6)) continue;
+            auto h = hit(row,{0,source,row.number(5)});
+            const auto text = row.units(7);
+            excerpt(h,text,text.find(value),value.size());
+            page.hits.push_back(std::move(h));
+            if (page.hits.size() > searchSize) break;
+        }
+        return;
+    }
+    const auto match = expression(q);
+    if (match.empty()) return;
+    // Quantize once so the keyset cursor has the same ordering as the SQL sort.
+    const auto rank = "CAST(" + fts + ".rank*1000000000000 AS INTEGER)";
+    const auto limit = " LIMIT " + std::to_string(searchSize + 1);
+    const auto bindSearch = [&](Statement& row) {
+        row.bind(1,match);
+        if (q.after.id) {
+            row.bind(2,q.after.key);
+            row.bind(3,q.after.source);
+            row.bind(4,q.after.id);
+        }
+    };
+    // For all-notes search, rank in the compact FTS index first. Reading the
+    // block, note and notebook for every match dominates broad queries. If
+    // Trash removes a candidate, redo the filtered query in this same snapshot
+    // so neither the page nor its lookahead can be short.
+    if (source && !q.notebook) {
+        auto top = "WITH top AS MATERIALIZED (SELECT rowid," + rank +
+            " AS score FROM block_fts WHERE block_fts MATCH ?1";
+        if (q.after.id) top += " AND (" + rank + ",1,rowid)>(?2,?3,?4)";
+        top += " ORDER BY score,rowid" + limit + ") " + base +
+            "top.score,n.deleted_utc FROM top JOIN blocks b ON b.id=top.rowid "
+            "JOIN notes n ON n.id=b.note_id" + joinBook;
+        Statement candidates(db,top.c_str());
+        bindSearch(candidates);
+        const auto start = page.hits.size();
+        for (;;) {
+            if (!candidates.next()) return;
+            if (!candidates.isNull(7)) {
+                page.hits.resize(start);
+                break;
+            }
+            page.hits.push_back(hit(candidates,{candidates.number(6),source,candidates.number(5)}));
+        }
+    }
+    auto sql = base + rank + " AS score FROM " + fts + " JOIN " +
+        (source ? "blocks b ON b.id=block_fts.rowid JOIN notes n ON n.id=b.note_id" :
+                  "notes n ON n.id=title_fts.rowid") + joinBook +
+        "WHERE " + fts + " MATCH ?1 AND " + filter(q);
+    if (q.after.id) sql += " AND (" + rank + "," + std::to_string(source) + "," + id + ")>(?2,?3,?4)";
+    sql += " ORDER BY score," + id + limit;
+    Statement row(db,sql.c_str());
+    bindSearch(row);
+    while (row.next()) page.hits.push_back(hit(row,{row.number(6),source,row.number(5)}));
+}
+
+void snippets(sqlite3* db, const LibraryQuery& q, Page& page) {
+    const auto match = expression(q);
+    // Measure highlighted prefixes in UTF-16, not UTF-8 bytes or SQL characters.
+    for (int source : {0,1}) {
+        const std::string fts = source ? "block_fts" : "title_fts";
+        const auto sql = "SELECT highlight(" + fts + ",0,?1,?2)," + (source ? "text_utf8" : "title") +
+            " FROM " + fts + " WHERE " + fts + " MATCH ?3 AND rowid=?4";
+        Statement detail(db,sql.c_str());
+        detail.bind(1,std::string("\x01\x02\x03"));
+        detail.bind(2,std::string("\x03\x02\x01"));
+        detail.bind(3,match);
+        for (auto& h : page.hits) {
+            if (h.cursor.source != source) continue;
+            detail.bind(4,h.cursor.id);
+            if (detail.next()) {
+                const auto marked = detail.units(0);
+                const auto at = marked.find(u"\x01\x02\x03");
+                if (at != std::u16string::npos) {
+                    const auto end = marked.find(u"\x03\x02\x01",at+3);
+                    if (end != std::u16string::npos) excerpt(h,detail.units(1),at,end-at-3);
+                }
+            }
+            detail.reset();
+        }
+    }
+}
+}
+
+NoteId Store::organize(NoteId note, const LibraryChange& change) {
+    sql::Transaction transaction(db_);
+    auto id = change.notebook;
+    switch (change.kind) {
+    case Mutation::create:
+    case Mutation::rename: {
+        const bool create = change.kind == Mutation::create;
+        validateSource(change.name);
+        Statement name(db_,"SELECT ?1");
+        name.bind(1,change.name);
+        name.next();
+        if (change.name.empty() || name.units(0).size() > 256) throw StoreError(StoreProblem::invalid);
+        Statement write(db_,create ?
+            "INSERT INTO notebooks(title,sort_key,appearance) SELECT ?, (SELECT max(sort_key)+1024 FROM notebooks),"
+            "appearance FROM notebooks WHERE id=1" :
+            "UPDATE notebooks SET title=? WHERE id=? AND id<>1");
+        write.bind(1,change.name);
+        if (!create) write.bind(2,id);
+        write.next();
+        if (!sqlite3_changes(db_)) throw StoreError(StoreProblem::conflict);
+        if (create) id = sqlite3_last_insert_rowid(db_);
+        break;
+    }
+    case Mutation::remove:
+    case Mutation::discard: {
+        if (id <= 1) throw StoreError(StoreProblem::conflict);
+        Statement transfer(db_,R"sql(
+            WITH moved AS MATERIALIZED (
+                SELECT id,coalesce((SELECT max(sort_key) FROM notes WHERE notebook_id=1),0)
+                    + row_number() OVER (ORDER BY sort_key,id)*1024 AS k FROM notes WHERE notebook_id=?1
+            ) UPDATE notes SET notebook_id=1,sort_key=(SELECT k FROM moved WHERE moved.id=notes.id),
+                deleted_utc=CASE WHEN ?2 THEN coalesce(deleted_utc,datetime('now')) ELSE deleted_utc END
+                WHERE notebook_id=?1
+        )sql");
+        transfer.bind(1,id);
+        transfer.bind(2,change.kind == Mutation::discard);
+        transfer.next();
+        update(db_,"DELETE FROM notebooks WHERE id=?",id);
+        id = 1;
+        break;
+    }
+    case Mutation::move:
+        if (id <= 0) throw StoreError(StoreProblem::conflict);
+        update(db_,"UPDATE notes SET notebook_id=?2,sort_key=coalesce((SELECT max(sort_key) FROM notes "
+                   "WHERE notebook_id=?2),0)+1024 WHERE id=?1 AND deleted_utc IS NULL",note,id);
+        break;
+    case Mutation::up:
+    case Mutation::down: reorder(db_,note,false,change.kind == Mutation::up); break;
+    case Mutation::bookUp:
+    case Mutation::bookDown: reorder(db_,id,true,change.kind == Mutation::bookUp); break;
+    }
+    transaction.commit();
+    return id;
+}
+
+Page browse(const std::filesystem::path& directory, const LibraryQuery& query,
+            const std::function<bool()>& cancelled, const Progress& progress) {
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    auto* db = reader.get();
+    sql::check(sqlite3_busy_timeout(db,200));
+    auto stop = [&] { return cancelled && cancelled(); };
+    sqlite3_progress_handler(db,512,[](void* state) {
+        return static_cast<int>((*static_cast<decltype(stop)*>(state))());
+    },&stop);
+    sql::execute(db,"PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; BEGIN");
+    Page page;
+    Statement books(db,"SELECT id,title,appearance FROM notebooks ORDER BY sort_key,id");
+    while (books.next()) page.books.push_back({books.number(0),books.string(1),decodeAppearance(books.string(2)).value()});
+    if (query.text.empty()) titles(db,query,page);
+    else {
+        if (query.scope != Scope::body) search(db,query,page,0,progress);
+        if (query.scope != Scope::titles) search(db,query,page,1,progress);
+        std::ranges::sort(page.hits,{},&Hit::cursor);
+    }
+    const unsigned limit = query.text.empty() ? 50 : searchSize;
+    if (page.hits.size() > limit) {
+        page.more = true;
+        page.hits.resize(limit);
+    }
+    if (!query.text.empty() && query.mode != SearchMode::literal) snippets(db,query,page);
+    return page;
+}
+}

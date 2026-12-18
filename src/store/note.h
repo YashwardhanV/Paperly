@@ -1,0 +1,74 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <optional>
+#include <vector>
+
+namespace paperly {
+using NoteId = std::int64_t;
+using BlockId = std::int64_t;
+
+enum class SpanKind { emphasis, strong, highlight, link };
+
+struct InlineSpan {
+    int start{};
+    int end{};
+    SpanKind kind{};
+    std::string value;
+};
+
+enum class Role { paragraph, title, heading2, heading3, list, quote, code };
+enum class Alignment { start, center, end, justify };
+
+struct BlockStyle {
+    Role role{};
+    Alignment alignment{};
+    int depth{};
+    bool operator==(const BlockStyle&) const = default;
+};
+
+enum class Face { reading, handwriting, mono, personal };
+enum class Ink { automatic, blue, green, plum };
+struct Appearance {
+    Face face{};
+    Ink ink{};
+    bool ruled{true};
+    bool cursive{true};
+    std::string family{};
+    bool operator==(const Appearance&) const = default;
+};
+
+// Absolute UTF-16 offsets in memory, block-local in SQLite. Negative means detached.
+struct Annotation {
+    int at{};
+    bool question{};
+    std::string label{};
+    std::u16string context{};
+    bool operator==(const Annotation&) const = default;
+};
+
+struct Note {
+    NoteId id{};
+    std::int64_t revision{};
+    std::string draft;
+    std::string body;
+    std::string title;
+    int caret{};
+    int firstLine{};
+    int firstVisible{-1};
+    std::vector<BlockId> blocks{};
+    std::vector<InlineSpan> spans{};
+    std::vector<BlockStyle> styles{};
+    std::optional<Appearance> appearance{};
+    std::string source{};
+    NoteId notebook{1};
+    std::string manualTitle{};
+    std::vector<Annotation> annotations{};
+};
+
+struct NoteLink {
+    NoteId id;
+    std::string title;
+};
+}

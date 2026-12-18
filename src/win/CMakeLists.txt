@@ -1,0 +1,26 @@
+add_executable(Paperly WIN32 main.cpp export.cpp motion.cpp panels.cpp surface.cpp activation.cpp text.cpp worker.cpp Paperly.rc)
+target_compile_definitions(Paperly PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
+target_link_libraries(Paperly PRIVATE paperly_export paperly_store advapi32 comctl32 comdlg32 dwmapi ole32 oleacc uuid shell32 shlwapi user32 gdi32 imm32)
+if(MSVC)
+  target_link_options(Paperly PRIVATE /MANIFEST:NO $<$<CONFIG:Release>:/DEBUG:FULL>)
+else()
+  target_link_options(Paperly PRIVATE -municode)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Some WinLibs releases append a CRT manifest even when the app embeds its own.
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs OUTPUT_VARIABLE gcc_specs)
+    string(REGEX MATCH "\\*endfile:[^\n]*\n[^\n]*" endfile "${gcc_specs}")
+    string(REPLACE "%{!shared:%:if-exists(default-manifest.o%s)}" "" no_default_manifest "${endfile}")
+    if(NOT no_default_manifest STREQUAL endfile)
+      file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/app-manifest.specs" CONTENT "${no_default_manifest}\n\n")
+      target_link_options(Paperly PRIVATE "-specs=${CMAKE_CURRENT_BINARY_DIR}/app-manifest.specs")
+    endif()
+  endif()
+endif()
+paperly_first_party(Paperly)
+add_dependencies(Paperly txt pdf epub)
+
+install(TARGETS Paperly RUNTIME DESTINATION .)
+install(FILES "${PROJECT_SOURCE_DIR}/packaging/Install-Paperly.ps1"
+  "${PROJECT_SOURCE_DIR}/packaging/RELEASE-NOTES.md"
+  "${PROJECT_SOURCE_DIR}/packaging/README.md" DESTINATION .)
+install(FILES "${PROJECT_SOURCE_DIR}/deps/README.md" DESTINATION . RENAME DEPENDENCIES.md)

@@ -1,0 +1,8 @@
+out/
+*.sqlite3
+*.log
+.vs/
+.env
+__pycache__/
+*.pyc
+Paperly Setup.exe

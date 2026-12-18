@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.25)
+project(Paperly VERSION 0.8.0 LANGUAGES C CXX RC)
+
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Paperly requires a 64-bit Windows toolchain")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  add_link_options(-static -static-libgcc -static-libstdc++)
+endif()
+
+function(paperly_first_party target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4;/WX;/utf-8;/permissive-;/EHsc>)
+  else()
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>)
+  endif()
+endfunction()
+
+include(CTest)
+add_subdirectory(src/store)
+add_subdirectory(src/export)
+add_subdirectory(src/win)
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()

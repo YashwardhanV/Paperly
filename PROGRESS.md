@@ -1,0 +1,303 @@
+# Paperly progress
+
+<a id="phase-eight"></a>
+## Phase 8 / Paperly 0.8.0 / 18 December 2026
+
+**Unsigned internal candidate.** [Windows x64 Setup](out/phase-eight-x64/Paperly-0.8.0-x64-Setup.exe) is 22,029,810 bytes. The [portable archive](out/phase-eight-x64/Paperly-0.8.0-x64.zip) is 23,358,382 bytes. The [SHA-256 manifest](out/phase-eight-x64/SHA256SUMS.txt) covers both packages and all 143 staged files. Editor SHA-256 is 28D2F40E3E0201C1312C9795FC9C6941275797DF8F0F210A75CD2568E658D29A.
+
+### Installed build evidence
+
+- All [six native suites](out/p8-native.log) passed in Release. GCC still reports the vendored SQLite strlen warning. Schema stays at v5. The restore picker includes .v4-backup.
+- [Package run](out/phase-eight-verified.log) verified the ZIP, hashes, installed files, both shortcut targets and arguments, Phase 6 upgrade, uninstall, preferences preservation, reinstall and restore into an empty test profile. The installed editor created the backup and reopened the restored library. All rows matched across 2 notebooks, 10,000 notes, 32,042 blocks and 100 annotations, including ordering. The test redirected shortcuts and suppressed registration. See the [setup logs](out/phase-eight-verified/).
+- [Legacy run](out/phase-eight-verified/legacy.log) blocked snapshot publication, verified preservation of v1, then migrated 10,004 notes and checked the backup. Phase 6 and 0.8.0 rejected a synthetic v6 without changing its notes or version.
+- Capture, reopen, undo, redo, library navigation and TXT, PDF and EPUB passed. An [earlier run](out/phase-eight-check.log) observed the export directory immediately after window destruction. Export::close removes files afterward. The rerun waited up to five seconds for an empty workspace.
+
+### Local benchmark / unsigned installed 0.8.0
+
+[30 warm capture, close and reopen cycles](out/phase-eight-verified/warm.log) measured p95 paste at 60.3 ms and first acknowledged commit at 66.7 ms. Over 30 seconds idle on a 64 KiB note the harness reported 0.000% of one core, 3.33 MiB private working set and 4.04 MiB private commit. [Trace](out/phase-eight-verified/warm/capture-trace.csv). Windows 11 build 26300, i7-8750H, 8 GB, UHD 630, private desktop, executable on E and synthetic profile on C. Phase 7 endurance jobs were running. These local samples do not qualify physical input latency or the signed release.
+
+**Remaining decision.** No publisher certificate was available in the local personal stores. Keep release on hold for [Phase 7 qualification](TODO.md), [signed install, clean offline account and independent user checks](packaging/CHECKLIST.md). Publication is separate.
+
+<a id="phase-seven"></a>
+## Paperly · Phase Seven · 17 December 2026
+
+**Decision.** The [x64 candidate](out/phase-seven-x64/Paperly.exe) passed the bounded Windows suite. Keep Phase 7 open until the [timed checks](out/phase-seven-lab/endurance.md) and physical reference runs are reviewed. Phase 8 installer development and upgrade preparation can overlap. Final release qualification depends on this gate.
+
+The [portable ZIP](out/Paperly-Phase-7-x64.zip) is 23,357,042 bytes. SHA-256 is `9158ECC1B58E13374F0662351422DF47B60F7B9EEF7649CECFDB73C0B7FEC385`. The unsigned editor SHA-256 is `2B5D461C0233DB83E7A70BFC1962814BD5F2FF3AE278BBBBD32A5DAAD2E7C215`. [Verification](out/phase-seven-install-check/verification.txt) covered 142 staged and extracted files, the runtime after two temporary installations and both shortcuts. The app remains on schema v5.
+
+### Host and method
+
+The [profile](out/phase-seven-lab/candidate/profile.json) records Windows 11 Home build 26300, Intel i7-8750H with 12 logical processors, 8 GB installed, 7.88 GiB usable, Intel UHD 630 driver 24.20.100.6223, 1920 × 1080 reported at 59 Hz, 96 DPI, HP Recommended power and Defender running. The test profiles were on the C drive SSD. The executable and original traces were on the E drive HDD. These tests used a private desktop. The specified Claude, ChatGPT and Chrome combination was absent. Profile files include dependency hashes, available memory and background load. The original Phase 6 rerun has only a starting host snapshot. Some short runs overlapped other tests.
+
+GCC 16.2 x64 [Debug](out/phase-seven-gcc-debug/Testing/Temporary/LastTest.log) and [Release](out/phase-seven-gcc-release/Testing/Temporary/LastTest.log) passed all six native suites, including crash recovery, search, Unicode and the native accessible name. The [installed test logs](out/phase-seven-lab/candidate/) cover library changes, conflict recovery, denied writes, Retry, quick capture, reopen, composition messages, animation interruptions, all formats and edge cases. Release retained the known vendored SQLite compiler warning.
+
+### Responsiveness
+
+[Raw comparison and slowest samples](out/phase-seven-lab/candidate/summary.json) use nearest-rank p95, 30 observations per row. First indexed query is excluded and took 13.24 ms. It is a first query in a running process. [Fresh profile setup](out/phase-seven-lab/cold/series.json) took 60.07 ms to paste and is excluded from reboot-cold samples.
+
+| Action | Phase 6 p95 | Phase 7 median | Phase 7 p95 | Phase 7 max | Local comparison |
+|---|---:|---:|---:|---:|---|
+| Quick launch through verified paste | 90.04 ms | 56.18 ms | 71.37 ms | 80.31 ms | 350 ms |
+| First acknowledged save from launch | 96.53 ms | 64.67 ms | 93.21 ms | 321.94 ms | Diagnostic |
+| Warm normal launch and character | 79.15 ms | 88.39 ms | 100.21 ms | 278.18 ms | Diagnostic |
+| Running instance WM_HOTKEY and character | 9.70 ms | 7.16 ms | 16.76 ms | 17.13 ms | 150 ms |
+| Secondary launch, minimized primary and verified character | Separate replay below | 23.97 ms | 31.94 ms | 34.39 ms | 250 ms |
+| First 25 indexed results | 68.87 ms | 7.06 ms | 19.97 ms | 26.94 ms | 200 ms |
+| Editable 64 KiB note | 21.39 ms | 25.90 ms | 33.80 ms | 75.08 ms | 180 ms |
+
+**Search.** The old 110.73 ms tail came from “Common”, present in 9,998 of 10,000 notes. The old query joined blocks, notes and notebooks before limiting results. The all-notes body path now ranks by the same quantized score and row ID first. It fetches 25 candidates plus one lookahead. Any deleted candidate triggers a filtered retry in the same read transaction. Notebook, Trash and literal searches keep their original filters. Paging tests compare against the original filtered path and the UI observed zero stale results.
+
+**Regression review.** The first comparison flagged activation, normal launch and switching at the 15% threshold. The [alternating Phase 6, 7, 7, 6 replay](out/phase-seven-lab/paired/comparison.json) reused the same snapshot, disabled per-input tracing and took 30 measurements per build. Switching p95 was 40.02 → 34.84 ms, normal launch on the seeded library 102.49 → 109.19 ms, activation 10.76 → 9.98 ms and resume 28.40 → 27.68 ms. The flagged increases did not repeat. Broad search p95 was 123.81 → 32.14 ms and selective search 14.09 → 13.83 ms. Across broad queries, average process read volume fell from 40.50 to 0.76 MiB and CPU from 79.69 to 16.15 ms. These are logical process reads. The system can serve them from RAM. The [module snapshot](out/phase-seven-lab/paired/1-candidate/modules.json) showed no export rendering libraries in the editor.
+
+**Typing.** The [traced run](out/phase-seven-lab/candidate/performance/typing.csv) preserved all 480 characters in 60 seconds, with 1.29 ms p95 synchronous dispatch. The 619.73 ms outlier at sample 25 spans the interval after SaveDispatch and before TypedInput. The editor processed that character in 0.46 ms once dispatched. Synchronous diagnostic writes are a likely contributor. With [traces on SSD](out/phase-seven-lab/ssd-trace/performance.log) the maximum was 28.78 ms and p95 0.92 ms. With [per-character tracing disabled](out/phase-seven-lab/candidate-dispatch/typing.csv) the maximum was 3.39 ms and p95 1.23 ms. The Phase 6 untraced p95 was 0.84 ms. Investigate the small absolute difference with presentation tracing. Dispatch cannot certify 32 ms key-to-present.
+
+### Memory, motion and export
+
+- [64 KiB note](out/phase-seven-lab/idle-final/idle.json). Private resident and commit measured 2.23 and 2.95 MiB for an empty shell, 3.96 and 4.75 MiB after editing with history, 3.15 and 3.88 MiB after reopen and 3.11 and 3.80 MiB after 30 seconds. These are scenario totals. The [five-minute check](out/phase-seven-lab/idle-final/summary.json) averaged 0.0104% of one logical core, with 3.09 MiB private resident, 3.75 MiB committed and no additional process reads or writes. Quick Note accepted a character in 7.93 ms. Both notes survived closing the primary.
+- [Large note](out/phase-seven-lab/candidate/large.log). The 1 MiB mixed-script, 10,000-block fixture peaked at 33.23 MiB private resident and 43.32 MiB committed at 20 ms target sampling. After reopen it used 10.12 and 11.13 MiB. The 2.17 s paste included 1.74 s native caret layout. Redo took 2.07 s. The [SSD trace repeat](out/phase-seven-lab/ssd-trace/large.log) also showed slow layout. Large edits remain a responsiveness concern despite meeting the memory target.
+- [Full](out/phase-seven-lab/full/summary.json), [Off](out/phase-seven-lab/off/summary.json) and [simulated pressure](out/phase-seven-lab/pressure/summary.json) each completed 200 fixed-size edits, searches, switches and saves. Private commit grew 0.66, 1.33 and 1.54 MiB from cycles 20 to 200, below 5 MiB. Handles and USER counts were stable and GDI counts flat or down. Initial available RAM was 3,780, 3,241 and 3,192 MiB, CPU 13.3%, 24.4% and 26.5%. Off and pressure ran concurrently and had higher input p95, 3.93 and 3.76 ms versus 1.98 ms. Each fixture passed SQLite quick_check and exact post-close text comparison.
+- [Animation](out/phase-seven-lab/candidate/motion.log). Peak 1,963,896 bytes against 12 MiB, zero retained buffers and timers. A notebook cover took 626 ms with HDD tracing. The [SSD rerun](out/phase-seven-lab/ssd-trace/motion.log) peaked at 181.36 ms with no missed intervals. A further [200 immediate edits](out/phase-seven-lab/candidate/interrupt.log) included resize, minimize and restore.
+- [Export tree](out/phase-seven-lab/candidate/export/). At 50 ms target sampling with largest gap 57.30 ms, the 100-note, 5 MiB notebook peaked at 8.82 MiB for TXT, 9.26 for EPUB and 25.21 for PDF in combined private commit against 220 MiB. Combined private resident peaks were 7.86, 7.87 and 21.65 MiB. A short peak can fall between samples. [Three completed EPUBs and three canceled PDFs](out/phase-seven-lab/export-edit/jobs.json) each ran while editing a separate excluded note. Six edits survived reopen and all helpers and job directories cleared.
+
+**Defaults.** Keep 25 search hits, 50 titles, a 2 MiB target per SQLite page cache and a new short-lived reader per query. Keep the single 1,050-pixel-wide PDF preview, released on replacement or close. Search and export have headroom without reducing result count or resolution. No new persistent cache was needed.
+
+**Release hold.** The performance owner must review the [timed checks](out/phase-seven-lab/endurance.md), 20 reboot-cold observations, per-file startup and DLL load costs, subsystem allocations, compositor, physical input and real mixed-load evidence. The accessibility owner must verify 150% scaling, spoken output, high contrast and live IME. These are open roles with no named assignee or waiver. Desktop graphics allocation counters in a private session cannot establish compositor costs. See [reproduction](HANDOFF.md) and [tasks](TODO.md).
+
+<a id="phase-six"></a>
+## Paperly · Phase Six · 17 December 2026
+
+[Open the Release app](out/phase-six-x64/Paperly.exe) or [extract the complete x64 ZIP](out/Paperly-Phase-6-x64.zip). Keep the export directory beside Paperly.exe. The ZIP is 23,354,636 bytes. Its SHA-256 is `2A3C66C37D15D942718B628E42E6E130BE426BC8FF8003F637AA734E031EBF3C`. The editor SHA-256 is `EF530753B736BFFF3EF88E6E48BAD823D9F888315DC2F45D093CCB3F76920148`. The [package verification](out/phase-six-install-check/verification.txt) compared 142 extracted files, checked the installed runtime after a second installation and verified both shortcut targets. A temporary installation reopened a Phase Five library and exported its text. The [installed app journey](out/phase-six-install-check/journey.log) passed for all three formats. All libraries used for testing were synthetic.
+
+**File > Export** and **Ctrl+Shift+E** support the current note, a selection, and the whole notebook. The app keeps the selected order, committed text and study questions in an isolated job. See the [user guide](packaging/README.md), [implementation notes](Paperly-Architecture.md#section-28), [dependency lock](deps/README.md) and [reproduction commands](HANDOFF.md).
+
+### Local verification
+
+WinLibs GCC 16.2.0 x64 [Debug](out/phase-six-gcc-debug/evidence/results.log) and [Release](out/phase-six-gcc-release/evidence/results.log) passed six CTest suites each, native export, library, motion, writing surface, session, durability, occupied hotkey, recovery, large note and 100 capture cycles. Both ran the extra [Debug](out/phase-six-gcc-debug/evidence/edges.log) and [Release](out/phase-six-gcc-release/evidence/edges.log) export cases. The existing SQLite amalgamation warning appears in Release. First-party code compiled with warnings treated as errors.
+
+During review the opening paragraph appeared twice when it was also the chapter title. PDF, EPUB and the approximate preview now use one heading and retain its emphasis. The full regression logs above precede that correction. The final [Release rerun](out/phase-six-gcc-release/evidence/final-export.log) and [Debug rerun](out/phase-six-gcc-debug/evidence/final-export.log) cover the six native suites and edge cases. The [Debug UI check](out/phase-six-gcc-debug/evidence/heading-check.log) passed after limiting the EPUB heading assertion to the visible body. The document title in the XHTML head is metadata.
+
+- **Snapshot and publication.** The native test reordered, edited and trashed live notes after pinning the reader and before copying. The snapshot retained the original order, revisions, text and span offsets. A simulated limit after 64 KiB, cancellation and a destination appearing during publication preserved existing bytes. The Windows journey exercised a real write lock, save Retry, a locked target and Save As. Separate checks covered stale staging cleanup, selection, editing during export, cancellation and quitting during pagination.
+- **TXT.** The reopened mixed-script fixture preserved tabs, path punctuation, combining characters, repeated spaces, blank lines and the final newline under LF and CRLF. The notebook check compared titles, separators, order and bodies.
+- **PDF.** [Two-engine validation](out/phase-six-gcc-release/evidence/formats.log) compared the PDFium preview buffer to the corresponding saved page pixel for pixel, with A4 light and Letter dark fixtures. MuPDF and PDFium found and extracted the test phrases and followed chapter outline targets. The [four layout cases](out/phase-six-gcc-release/evidence/matrix.log) each produced 29 pages, two pages of contents, 26 chapter destinations and a wrapped 2,400-character token. The harness checked Hindi, emoji, nested lists, code, both themes on A4 and Letter, and a missing glyph warning. See the [rendered sample](out/phase-six-gcc-release/evidence/pdf-pages/a4-dark.png). PDFium reordered the Arabic sample and collapsed some spaces during extraction. MuPDF returned the original Arabic word. Use TXT for exact copying. Manual copy and visual checks in desktop viewers remain separate.
+- **EPUB.** EPUBCheck 5.3.0 reported zero errors and warnings for [single and notebook exports](out/phase-six-gcc-release/evidence/formats.log) and a [split chapter](out/phase-six-gcc-release/evidence/epub-split.log). Tests inspected mimetype, ZIP order and CRCs, XML, spine, internal links, escaping, styles, nested lists, long code and the optional font. MuPDF opened both the single note and the two-chapter book at widths of 320 and 850 with different font sizes and line heights. The revised notebook kept two chapters and both sets of text in each layout.
+- **Kindle.** Kindle Previewer 4.0.6 converted all three revised EPUBs locally with Enhanced Typesetting supported, zero errors and zero quality issues in the [conversion summary](out/phase-six-gcc-release/evidence/kindle-final/Summary_Log.csv). It reported an informational notice about the absence of a cover. The [converted text checks](out/phase-six-gcc-release/evidence/kindle-final.log) verified each embedded EPUB and sample phrases inside the converted book data, including Hindi and the last paragraph of the split fixture. These are CLI import and content checks. A physical Kindle and manual reading experience were outside this local run.
+
+### Export memory
+
+The [Release benchmark](out/phase-six-gcc-release/evidence/budget.log) used 100 ordered notes totaling 5,242,880 UTF-8 bytes. It sampled the editor and descendants together at a target interval of 50 ms. Each format stayed below 220 MiB combined private commit. The largest PDF had 1,905 pages including contents. The process tree returned to the editor alone. The first Release trial peaked at 22.83 MiB for PDF. The final run is below. These are local measurements. A sampled maximum may miss a short allocation and the sum of per-process high-water counters can include peaks at different times.
+
+| Format | Samples | Peak private commit | Peak total working set | Sum of private high-water counters |
+|---|---:|---:|---:|---:|
+| [TXT](out/phase-six-gcc-release/evidence/export-budget/txt.csv) | 11 | 8.70 MiB | 36.55 MiB | 12.91 MiB |
+| [EPUB](out/phase-six-gcc-release/evidence/export-budget/epub.csv) | 16 | 9.47 MiB | 38.92 MiB | 14.37 MiB |
+| [PDF](out/phase-six-gcc-release/evidence/export-budget/pdf.csv) | 175 | 23.25 MiB | 71.33 MiB | 30.01 MiB |
+
+Release idle after 30 seconds on the 64 KiB fixture measured 3.35 MiB private working set, 4.05 MiB private commit and 0.000% of one core at the harness resolution. Warm p95 paste was 55.6 ms and first acknowledged commit was 62.3 ms. The concurrent local run included a 110.73 ms p95 indexed search and 31.60 ms p95 switch to editable 64 KiB. Phase Seven should repeat these under controlled conditions. The physical reference-device and live accessibility gates remain open.
+
+<a id="phase-five"></a>
+## Paperly · Phase Five · 17 December 2026
+
+[Open the x64 Release build](out/phase-five-x64/Paperly.exe) or [extract the portable ZIP](out/Paperly-Phase-5-x64.zip). The executable SHA-256 is `A230EFED7FFB08E58329943B7A5C932BE6AFD179609CF5263AEC4D079D117ED7`. The [installation check](out/phase-five-install-check/verification.txt) matched the built, staged, extracted and temporarily installed copies and verified both shortcuts. The installed build reopened a Phase Four profile with its saved text intact. Both use schema v5.
+
+The [Phase Five](Paperly-Architecture.md#section-27) implementation passed its local automated checks. **View > Motion** offers Follow Windows, Full, Reduced and Off. The app uses a single GDI snapshot, a nonactivating overlay and a one-shot timer. The [guide](packaging/README.md) describes the effects and the [handoff](HANDOFF.md) gives reproduction commands. Phase Five closed on 17 December 2026. Live qualification is tracked separately.
+
+WinLibs GCC 16.2.0 x64 [Debug](out/phase-five-gcc-debug/evidence/results.log) and [Release](out/phase-five-gcc-release/evidence/results.log) each passed five native suites, the library journey, the motion journey and all seven earlier Windows modes, including 100 capture and reopen cycles each. The Release compiler emitted a string overread warning in the unchanged vendored SQLite amalgamation. First-party code built with warnings treated as errors.
+
+### Motion and interruption results
+
+The [Release trace](out/phase-five-gcc-release/evidence/motion/capture-trace.csv) covers both directions, a note larger than 1 MiB, a new sheet, highlighting, ribbon jumps, focus, sidebar and notebook header changes. Quick Note started without a transition. The harness checked system setting notifications, wheel and pointer input, resizing, minimizing, simulated DPI changes, a failed renderer and low memory. Six selections during a held write kept the old note's edits and routed queued typing to the final selection. All 200 measured switches in each build received input on the first frame. The saved text, focus and final reopen matched.
+
+| Local measurement | Debug | Release | Installed Release, uninterrupted turns |
+|---|---:|---:|---:|
+| Measured switches | 200 | 200 | 200 |
+| Paint p95 | 0.20 ms | 0.40 ms | 0.56 ms |
+| First-frame character dispatch p95 | 1.32 ms | 1.12 ms | No typing |
+| Largest explicit bitmap | 1,963,896 B | 1,963,896 B | 1,963,896 B |
+| Retained effect bytes / timers after each effect | 0 / 0 | 0 / 0 | 0 / 0 |
+| Process private commit growth, cycles 20–200 | 8 KiB | 104 KiB | 92 KiB |
+
+The [Debug](out/phase-five-gcc-debug/evidence/motion/switches.csv) and [Release](out/phase-five-gcc-release/evidence/motion/switches.csv) journeys each checked 224 allocations against the estimated stride and the 12 MiB limit. Native tests covered the exact cap, 1080p, 4K and extreme dimensions. The [installed run](out/phase-five-evidence/installation/endurance.csv) alternated Enter and list double-click notifications. Across 2,192 paints the maximum was 1.74 ms. GDI and USER counts stayed at 24 and 62 from cycle 20 to 200. The [timing log](out/phase-five-install-check/endurance.log) recorded 181.29 ms median and 182.10 ms p95 for a 180 ms turn. The slowest took 369.94 ms and the [trace](out/phase-five-evidence/installation/capture-trace.csv) recorded 19 missed intervals.
+
+Two synchronous Release character dispatches took about 240 ms. The gap occurred between the cancellation and retained-byte trace records. A [repeat without application tracing](out/phase-five-evidence/stress/switches.csv) resized, minimized and restored the temporary installation after each of 200 edits. Dispatch was 1.23 ms p95 and 1.90 ms maximum, with no lost input. The cause of the outliers remains unconfirmed. These private-desktop tests measure UI-thread work. Physical touchpad input, monitor transfers, visible presentation timing and reference hardware remain on the [qualification list](TODO.md).
+
+### Regression checks
+
+The [10,000-note benchmark](out/phase-five-gcc-release/evidence/library/benchmark/library-times.csv) applied zero stale results. Warm search p95 changed from 95.10 to 70.46 ms and editable 64 KiB switches from 23.00 to 33.37 ms versus Phase Four. Both remain within the §06 p95 limits. The longest switch took 252.10 ms. Release recorded 3.33 MiB private working set and 4.05 MiB private commit after 30 seconds idle, with 0.000% sampled CPU on one core. Warm capture p95 was 56.1 ms to paste and 75.0 ms to acknowledgement. The mixed-script 1 MiB paste took 1.23 seconds and reopened with a 10.11 MiB private working set.
+
+## Paperly · Phase Four · 17 December 2026
+
+[Open the x64 Release build](out/phase-four-x64/Paperly.exe) or [extract the portable ZIP](out/Paperly-Phase-4-x64.zip). The executable SHA-256 is `D4342CB8D96AA02257E682726CD39A6C1A1D776C883F8133F41EB9D175ECD1A6`. The staged and temporarily installed copies matched. Both generated shortcuts pointed at the installed copy with the expected launch arguments.
+
+The [Phase Four gate](Paperly-Architecture.md#section-26) passed locally. WinLibs x64 [Debug](out/verify-gcc-debug/evidence/results.log) and [Release](out/verify-gcc-release/evidence/results.log) each passed four native tests, the new Windows library journey and the seven earlier harness modes, including 100 capture and reopen cycles. Tests used isolated profiles. The temporary installation [opened a Phase Three test library](out/phase-four-evidence/installation/upgrade/capture-trace.csv), retained the v4 backup and found an original paragraph through the new index. The installed build also passed the [library journey](out/phase-four-evidence/installation/journey/capture-trace.csv).
+
+### Release benchmark
+
+The [10,000-note snapshot](out/verify-gcc-release/evidence/library/benchmark/benchmark.sqlite3) holds 9,998 notes of 2 KiB and two notes of 64 KiB. The corpus includes Hindi, emoji, Hebrew, code, tabs, empty paragraphs and 100 questions. The search alternates broad and selective terms. The [timings](out/verify-gcc-release/evidence/library/benchmark/library-times.csv) measure a query change to the populated native list, and opening a result to editable text with editor focus. See the [application trace](out/verify-gcc-release/evidence/library/benchmark/capture-trace.csv). These are local Windows timings. The first search took 70.15 ms on a freshly launched process with no OS cache reset.
+
+| Scenario | Samples | Median | p95 | Maximum | §06 p95 budget |
+|---|---:|---:|---:|---:|---:|
+| First 25 warm indexed hits | 30 | 12.65 ms | 95.10 ms | 100.71 ms | 200 ms |
+| Switch to editable 64 KiB note | 30 | 15.49 ms | 23.00 ms | 24.34 ms | 180 ms |
+
+The harness replaced 30 literal and 30 indexed queries, then checked the final result and focus. It changed queries another 40 times while briefly holding the writer during a move and deletion. It observed zero obsolete results. The move updated the displayed notebook and the deletion removed the match. The journey also exercised Trash search and restore without restarting.
+
+Native tests traversed 107 title rows and 214 mixed title and body hits using cursors without omissions or duplicates. The tests cover split, merge, 100 inserted paragraphs, detached context, undo, revision restore, backup, style retention and both notebook removal paths. The Windows journey checked matching UTF-16 selections, ribbon placement after restart, heading navigation and answer reveal.
+
+Release recorded 3.32 MiB private working set and 4.04 MiB private commit after 30 seconds idle on the 64 KiB scenario. The 1 MiB mixed-script scenario passed paste, save, reopen and undo. Separate physical display, input service, screen reader and reference-device qualification remains tracked in [TODO.md](TODO.md).
+
+## Paperly · Phase Three · 17 December 2026
+
+The [x64 Release build](out/phase-three-x64/Paperly.exe) and [portable ZIP](out/Paperly-Phase-3-x64.zip) contain the same executable. Its SHA-256 is `105A1F9DAD2F71F4095DA14D80752650F93F6E57BAD98D63C7C95B456B866A64`. The installer from the ZIP passed a temporary installation check for both Start menu shortcuts. The installed copy displayed “Paperly” and “Quick Note - Paperly” and reopened a 64 KiB note.
+
+All three native tests passed in both WinLibs x64 Debug and Release. Library discovery tests cover Paperly, Pagewren and Marginleaf, including restore markers and settings-only folders. See the [packaged guide](packaging/README.md) for the search order.
+
+All seven standard Windows checks passed on Release with isolated profiles. The [test results](out/paperly-evidence) include 100 capture, close and reopen cycles, the 1 MiB editing scenario and five seconds of idle sampling. The extended performance measurements below belong to the earlier build. [Live checks and reference hardware qualification](TODO.md) remain open.
+
+## Archived Pagewren · Phase Three checks · 17 December 2026
+
+The archived [Release build](out/pagewren-x64/Pagewren.exe) and [portable ZIP](out/Pagewren-Phase-3-x64.zip) contain the same executable. SHA-256 is `9A00A79E39291B98D02265B6B429B6BCC0614DCE26677C44C8D5B262C85600E5`. The earlier package is kept under `out/phase-three-pre-rename-x64`. The new name appears in the executable properties, window, menus, dialogs, filenames and both Start menu shortcuts. Installer checks ran in a temporary directory. Existing notes stay in their original data directory.
+
+All three native tests passed on WinLibs GCC x64 Debug and Release. The new profile test covers a new library, an older live database, a restored library marker and precedence when both names have data. The editor exposes the name “Note text” through Microsoft Active Accessibility. All seven original Windows harness modes passed on Release, plus the new performance mode. The synthetic test profiles used a private desktop.
+
+| Local measurement | Result |
+|---|---:|
+| Final package, 100 capture and reopen cycles | 100 passed |
+| Warm paste / first acknowledged commit, p95 | 50.0 / 58.6 ms |
+| 30 launches of a 64 KiB note, first character accepted, p95 | 59.13 ms |
+| Running process, delivered hotkey message to first character, p95 | 10.33 ms |
+| 64 KiB idle private working set / commit at 30 s | 2.91 / 3.60 MiB |
+| 300 s idle CPU on one logical core | 0.016% |
+| 1 MiB, 10,000 blocks, paste / reopen | 1.23 s / 289 ms |
+| Private working set, paste peak / editing peak / after reopen | 18.27 / 25.88 / 9.79 MiB |
+| OS total working set high-water mark while editing | 49.93 MiB |
+
+The five-minute observation and the first 100 captures preceded a version-resource-only change that populated the Windows file properties. The final package repeated 100 captures and the 30 s idle check. Sampled private memory used a 20 ms target interval, with OS high-water counters recorded separately. The local laptop runs Windows 11 build 26300 on an i7-8750H with 8 GB installed, 12 logical processors, Intel UHD 630 driver 24.20.100.6223, 1920 × 1080 at reported 59 Hz and 96 DPI. The power plan was HP Recommended. The project lives on the E drive. These are local measurements.
+
+[Raw evidence](out/pagewren-evidence) includes startup process I/O counts, nearest-rank latency samples, traces, peak memory and [12 native rendering samples](out/pagewren-evidence/proofs). The samples show handwriting, mixed scripts, selection, wrapping, neutral code, and suppression of rules in the system-color path at 100%, 125%, 150% and 200% editor zoom. Scroll, typing and undo also passed at each zoom in the 1 MiB fixture.
+
+Two 60 s runs each delivered and saved all 480 characters. Synchronous dispatch with per-character tracing had 1.64 ms p95 and a 193.91 ms maximum. Three dispatches exceeded 90 ms. Repeating with `--performance-only --no-typing-trace` gave 1.49 ms p95 and a 3.72 ms maximum. The difference is consistent with synchronous trace I/O contributing to the stalls. Two runs cannot establish the cause. Tracing is off by default. These times stop at dispatch completion, before presentation.
+
+The Windows desktop control connection failed before settings changes. Hindi Phonetic is registered but disabled. Live IME and Narrator checks, physical DPI changes, Windows high contrast and key-to-present timing are still open. MSVC and reboot-cold reference qualification are also pending. No subsequent phase was started.
+
+## Phase One · Capture
+
+The Phase One Windows alpha is implemented and staged. Debug and Release builds passed with WinLibs GCC 16.2.0. The MSVC build and the architecture's reference-device performance sign-off remain open.
+
+| Milestone | State |
+|---|---|
+| Read the architecture, choose the name, and set the Phase One scope | Complete |
+| Scaffold the native Windows build and pin SQLite | Complete |
+| Implement normal launch, Quick Note, and single-instance activation | Complete |
+| Implement Inbox storage, autosave, restore, and recovery | Complete |
+| Stage the per-user alpha and verify capture behavior | Complete on this Windows setup |
+| Qualify performance on the reference workload in §06–07 | Local baseline recorded, reference runs pending |
+
+Phase Zero feasibility records were absent. The alpha uses the standard Rich Edit child window selected in the brief.
+
+## Verification
+
+| Check | Result |
+|---|---|
+| Native capture and reopen | 100 cycles retained exact Unicode text, tabs, trailing spaces, final line breaks, and the caret. The clipboard copy used CRLF. |
+| Inbox and activation | Untouched Quick Note left zero rows. Explicit save kept a whitespace-only note as Untitled. Two secondary Quick Note launches reached one draft. An occupied hotkey preserved capture through the Quick Note launch command. |
+| Recovery | Held write lock, access-denied data folder, Save Copy, Retry, and newer edits during an in-flight save passed. Injected disk-full writes rolled back and succeeded on retry in the SQLite test. |
+| Alpha staging | Both per-user shortcuts targeted the staged executable. The Quick Note shortcut passed `--quick`. The import table contained Windows libraries and the Windows UCRT. |
+
+Local Release results on Windows build 26200, using a private test desktop:
+
+- Warm relaunch, 100 samples. Launch to accepted paste was **38.2 ms p95**. Launch to acknowledged first commit was **45.2 ms p95**, with an explicit save after applying the paste.
+- A 64 KiB note measured **2.30 MiB private working set**, **2.95 MiB private commit**, and **0.052% of one logical core** in the 30-second idle sample.
+- The local harness uses a private desktop and controlled fixtures. Reboot-cold trials, startup file-I/O tracing, and the full reference workload including competing applications remain pending.
+
+The staged executable and installer are in `out/package`. The capture trace, summary, import list, and executable SHA-256 are in `out/evidence`.
+
+## Phase Two · Durable editing · Done
+
+The [§24 durability exit gate](Paperly-Architecture.md#section-24) passed on x64 Debug and Release on 16 December 2026. Manual editor qualification remains open under §§22 and 25.
+
+The storage worker opens v3 libraries and upgrades v1 and v2 after publishing a verified SQLite backup alongside the live database. Note bodies, spans, carets, and scroll positions use stable blocks. The editor uses the v1 visual line until it can record a scroll anchor from the current layout. Rich Edit input is reconciled against the pre-edit selection, and the editor owns undo and redo. Undo is capped at 100 groups and 4 MiB. Oversized replacements checkpoint the current revision before applying the edit.
+
+The storage test passed against the pinned SQLite source. It covered repeated paragraphs, span rebasing, 750 randomized Unicode edits, undo limits, acknowledgements with later edits pending, durable replay, version restore, Trash, and backups. It terminated child processes before commit, after commit, during migration, and before and after restore publication. Each database reopened at a consistent state.
+
+### Earlier compatibility checks on 16 December 2026
+
+The initial implementation passed the storage and migration tests with the accessible 32-bit MinGW compiler and the pinned SQLite source. The migration test compiled directly with a Windows SDK constant supplied on the command line. The Store and UI smoke builds used temporary compatibility adapters for the older toolchain and isolated data paths. The staged Phase One x64 storage test also passed. Its package hash and existing shortcut targets matched the previous evidence. PowerShell policy prevented a fresh installer run.
+
+| Check | Observed result |
+|---|---|
+| Backup and startup | Seven damaged snapshots passed SQLite's own checks and were rejected by the new document checks. The prior library stayed selected. Three unsupported or unrelated databases retained their schema and journal mode. |
+| Reading position | Caret and scroll updates survived reopen without a new content revision. A stale position was rejected and editing continued after a temporary write lock. |
+| Capture | 100 Unicode round trips passed. Warm p95 was 67.3 ms to paste and 147.9 ms to acknowledged commit with an explicit save. |
+| Windows integration | Concurrent Quick Note activation, hotkey fallback, delayed saves, lock recovery, denied directory, standard Save As dialog, exact UTF-8 copy, Retry, undo, redo and simulated composition passed. |
+| Large note | A 1 MiB mixed-script paste with 10,000 paragraphs survived undo, redo, save and reopen. Paste into an empty note took 8.26 s, down from about 13.3 s in the first smoke run. Reopen took 4.22 s. Private working set after reopen was 9.67 MiB. |
+
+The local traces and per-cycle data are under `out/review/final-*`. These are compatibility measurements. The later x64 runs below supersede this compatibility build.
+
+### Follow-up implementation and verification
+
+The single SQLite writer, stable block identities and transactional restore remain in place. The platform-independent Session controller owns pending switch decisions, deferred saves and generation tracking. The Windows adapter still owns worker dispatch and the Rich Edit control. Small edits update only the changed range during undo and redo. Whole-document and bulk edits use the native text loader.
+
+The Edit menu supports Find, F3 and Shift+F3 with wraparound. On a conflicting save, File > Recover as New Note saves the current editor text under a new draft identity. The original stays intact. The View menu offers system, light and dark colors, three typefaces and optional ruled paper. These choices last for the session. High contrast suppresses rules.
+
+The updated compatibility build passed 100 capture cycles, all six harness modes, the migration suite, randomized incremental undo checks and delayed-save controller tests. Warm paste and commit p95 were 50.9 ms and 145.2 ms. The large paste took 7.89 s. The trace shows about 3.96 s in the initial text load, another 3.90 s until selection completed and 34 ms applying a small undo. See `out/review/new-large-note/capture-trace.csv`. These measurements do not qualify x64 performance.
+
+### Native x64 baseline before bulk-load changes on 16 December 2026
+
+WinLibs GCC 16.2.0, CMake and Ninja are accessible under `out/DevTools`. The compiler target is x86_64-w64-mingw32. Both Debug and Release passed both CTest suites and all six Windows harness modes with isolated test profiles. Each build retained 100 Unicode capture and reopen cycles. Logs are in `out/verify-gcc-debug/evidence` and `out/verify-gcc-release/evidence`.
+
+| Local x64 build | Warm paste p95 | First acknowledged commit p95 | 1 MiB paste | 64 KiB idle private working set |
+|---|---:|---:|---:|---:|
+| Debug | 46.4 ms | 53.7 ms | 6.44 s | 2.81 MiB |
+| Release | 51.6 ms | 58.0 ms | 6.53 s | 2.80 MiB |
+
+The Release large-note trace measured 3.34 s loading text and another 3.17 s through caret placement. The first save took 42 ms from dispatch through acknowledgement. Applying a small undo took 42 ms. Reopen took 3.23 s. The timings include work around native calls and are local measurements.
+
+The tested Release binary was staged in `out/phase-two-x64` and matched the build hash. A temporary install under `out/phase-two-install-check` verified both shortcut targets and the Quick Note argument. The original Phase One package remains intact.
+
+### Bulk editing and recovery verification on 16 December 2026
+
+The Release test pasted the same 1 MiB UTF-8 fixture with 10,000 paragraphs, Hindi, Hebrew, emoji, tabs and combining marks. The original trace is in `out/perf/before/capture-trace.csv`. Final logs and traces are under `out/verify-gcc-{debug,release}/evidence`.
+
+| Local Release operation | Before | After |
+|---|---:|---:|
+| Clipboard preparation through paste return | 6.53 s | 1.23 s |
+| Native load including setup | 3.34 s | 168 ms |
+| Caret positioning and layout | 3.17 s including reconciliation | 1.04 s |
+| First save dispatch through acknowledgement | 42 ms | 43 ms |
+| SQLite COMMIT alone | Unmeasured | 13 ms |
+| Reopen at the top | 3.23 s | 227 ms |
+
+Bulk loading temporarily suppresses Rich Edit automatic font assignment. The original language options are restored before caret placement. Dense notes default to horizontal scrolling to avoid laying out every wrapped line on the way to the end. **View > Word wrap** restores wrapping for the current note. Native caret positioning still dominates the pause. In the Release trace, undo took 5 ms, redo took 1.58 s including caret placement, and undoing a small insertion took 29 ms. The private working set after reopening was 10.51 MiB.
+
+Both x64 builds passed both CTest suites and all six Windows modes, including 100 capture cycles each. The native history test round-trips the 1 MiB fixture and verifies the 4 MiB and 100-group limits. The Windows test covers partial replacement, end-of-paste caret position, wrap layout, redo, and exact stored text. A blocked pre-edit checkpoint followed by new typing and Retry preserved the newer text. Replacing more than 4 MiB of UTF-16 data retained an exact safety revision.
+
+| Build | Large paste | Warm paste p95 | First acknowledged commit p95 | Idle private working set |
+|---|---:|---:|---:|---:|
+| Debug | 1.34 s | 62.4 ms | 69.3 ms | 2.82 MiB |
+| Release | 1.23 s | 67.5 ms | 74.1 ms | 2.83 MiB |
+
+The staged executable and temporary install both matched the Release SHA-256 `206712b8a7fc5702472591938c4e9aedd7900eda763f7d28a278998d683b8fd6`. Both shortcuts passed the target, argument and working-directory checks. The staged build repeated the large-note test in 1.25 s and another 100 capture cycles with 58.5 ms warm paste p95 and 67.9 ms first acknowledgement p95. See `out/perf/staged` and `out/perf/staged-capture`.
+
+These are local observations. Warm small-note p95 includes process launch and was higher than in the earlier run. Reference-device performance qualification is still pending.
+
+The installed input profiles are en-IN and en-US. Real Hindi composition, Narrator and visual inspection across 100–200% DPI are outstanding under §§22 and 25. The harness exercises composition messages and checks menu state and text layout.
+
+## Phase Three · Writing surface · 16 December 2026
+
+The original x64 Release build is archived in `out/phase-three-pre-rename-x64`. Its SHA-256 matches the built executable at `514F01434136BDF0F8F83016EE7D44B6710A2D38C1A7550BCEF29CF5E28DD6F6`. Phase One and Phase Two packages are unchanged. Existing libraries are backed up before upgrading to v4. Tests used temporary profiles.
+
+- WinLibs x64 Debug and Release each passed all three CTest suites. The native surface test measures wrap and rule positions at 100%, 125%, 150% and 200% **editor zoom**. It checks heading alignment, bold, missing personal font fallback, code background and high-contrast rule suppression. It renders into a test device context.
+- The Windows surface harness verified exact CF_UNICODETEXT round trips after save and reopen with Hindi, Hebrew, emoji, combining marks, punctuation, tabs, trailing spaces and final newlines. It also checked semantic formatting and undo, Inbox inheritance, source metadata, Tab in code, F11 and Escape, picker previews, selection during zoom and window size on relaunch.
+- The Release build passed the durability, session, recovery, hotkey and large-note modes. The staged build repeated the surface mode and passed 100 capture, close and reopen cycles. A concurrent test had received another fixture from the shared private clipboard. The harness now serializes clipboard ownership across test processes.
+- Traces are under `out/p3-{debug,release}/evidence/large-note` and `out/phase-three-evidence/{surface,capture}`. Timings are local observations with synthetic inputs.
+
+| Release measurement | Local result |
+|---|---:|
+| 64 KiB note, private working set / commit after 30 seconds | 3.02 / 3.76 MiB |
+| 30-second idle CPU sample, one logical core | 0.000% |
+| 100 warm captures, p95 paste / first acknowledgement | 54.7 / 61.3 ms |
+| 1 MiB mixed text, 10,000 blocks, private working set after reopen | 9.81 MiB |
+| Large paste / save acknowledgement / undo / redo | 1.26 s / 44.8 ms / 9.0 ms / 1.31 s |
+| Large note, p95 synchronous WM_CHAR dispatch over 20 samples | 1.19 ms |
+
+The 30-second idle and post-reopen memory samples are within the §06 memory targets. The 1 MiB paste still spends about 983 ms positioning the caret. The private-desktop traces record scroll and character dispatch. Onscreen key-to-present latency, peak memory and five-minute idle CPU on the reference machine remain unqualified. Manual Narrator, real Hindi input and physical 100–200% DPI and high-contrast checks are still needed for §25. The installed input profiles are English only.

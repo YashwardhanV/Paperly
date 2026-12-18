@@ -1,0 +1,41 @@
+#pragma once
+
+#include "history.h"
+#include "library.h"
+#include "store_error.h"
+
+#include <filesystem>
+#include <optional>
+#include <vector>
+
+struct sqlite3;
+
+namespace paperly {
+struct CommitTiming;
+class Store {
+public:
+    explicit Store(const std::filesystem::path& directory);
+    ~Store();
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
+
+    std::optional<Note> load(NoteId id = 0);
+    std::vector<NoteLink> inbox(unsigned offset, bool trashed = false);
+    Note save(const Note& snapshot, const std::string& batch, CommitTiming* timing = nullptr);
+    Appearance defaults(NoteId notebook = 1);
+    void setDefaults(NoteId notebook, const Appearance& value);
+    NoteId organize(NoteId note, const LibraryChange& change);
+    void saveView(const Note& view);
+    std::vector<RevisionInfo> revisions(NoteId note);
+    std::optional<Note> revision(NoteId note, std::int64_t revisionId);
+    void checkpoint(NoteId note);
+    Note restoreVersion(NoteId note, std::int64_t revisionId, const std::string& batch);
+    void trash(NoteId note, bool trashed);
+    void emptyTrash();
+    void backup(const std::filesystem::path& destination);
+    static void restore(const std::filesystem::path& directory, const std::filesystem::path& source);
+
+private:
+    sqlite3* db_{};
+};
+}

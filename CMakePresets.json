@@ -1,0 +1,25 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "win-x64-debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/debug",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "BUILD_TESTING": "ON"}
+    },
+    {
+      "name": "win-x64-release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/release",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "ON"}
+    }
+  ],
+  "buildPresets": [
+    {"name": "debug", "configurePreset": "win-x64-debug"},
+    {"name": "release", "configurePreset": "win-x64-release"}
+  ],
+  "testPresets": [
+    {"name": "debug", "configurePreset": "win-x64-debug", "output": {"outputOnFailure": true}},
+    {"name": "release", "configurePreset": "win-x64-release", "output": {"outputOnFailure": true}}
+  ]
+}

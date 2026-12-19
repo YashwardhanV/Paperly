@@ -1,0 +1,331 @@
+# Paperly UI/UX rebuild — phase-by-phase plan
+
+Dec 19, 2026 · @Yashwardhan Verma
+
+## Summary
+
+Paperly gets a new interface in eight phases, U0 to U7. Only the window chrome is rebuilt; the editor, storage, export helpers and motion code stay. Every phase ends with a working build that passes the existing test suites, so you can stop after any phase and ship.
+
+The screens are on the design canvas: [Paperly UI/UX redesign](https://claude.ai/artifact/7tFBztGKymnzmpE2213WRM). Section numbers like §06 refer to `Paperly-Architecture.md`.
+
+**What changes**
+
+- The classic menu bar, the sidebar’s search form and its paging buttons, the five header buttons and every `DIALOGEX` box in `Paperly.rc`.
+- `layout()` in `main.cpp` and the native controls in `panels.cpp`, which today are placed with fixed pixel maths.
+- New: Ctrl+K search and commands, a custom title bar, a rich note list, typing shortcuts, sheets instead of dialogs, a Settings page, spaced review, and the features in phase U6.
+
+**What stays**
+
+- Rich Edit, `editor_document`, the semantic undo history and the save barrier.
+- SQLite and the store worker. Schema v5 stays until one v6 migration in U5.
+- The export helpers (`pdf.exe`, `epub`, `txt`), the motion overlay, activation and the global hotkey.
+- The §13 palette, which is already good. The redesign adds an accent colour and a few surface tones.
+
+**Guardrails for every phase**
+
+- **No new UI runtime.** No WinUI 3, XAML Islands, WebView2 or Electron. They would break the §06 gate of 50 MiB private working set for a normal note at idle.
+- **Native controls, custom painted.** Keep a real HWND (ListView, Toolbar, Button, Edit) for anything a person can focus or click, and paint it with custom draw or owner draw. Focus, keyboard, accessibility and virtualisation then come from Windows. Paint from scratch only the title bar, scrims and margin chips.
+- **Budgets hold.** Quick Note p95 ≤ 150 ms in an existing process, key-to-present p95 ≤ 32 ms, search p95 ≤ 200 ms, note switch p95 ≤ 180 ms, idle CPU < 0.2 % of one core. Measure each phase against the Phase 8 build with `tests/efficiency.py` and `tests/capture.py`.
+- **Quick Note stays instant.** The editor takes input before any new chrome is created or painted.
+- **Keyboard parity.** Every mouse action has a key path. Narrator reads every new control by name, role and state. High contrast uses system colours.
+- **One escape hatch.** `writing.ini` gets `[Editor] chrome=new|classic` from U0 to U6, so the old UI can come back if a phase misbehaves. U7 deletes it.
+
+## How to run each phase with Claude Code
+
+One phase is one branch and one Claude Code session, the way phases 0–8 were built. Give it this doc, `HANDOFF.md`, §§13–15 of the architecture and the canvas board for that phase.
+
+1. **Plan.** Claude Code reads the phase, lists the files it will touch and the tests it will add, and waits for your OK.
+2. **Build behind the flag.** New chrome runs when `chrome=new`. `chrome=classic` must still start and pass every existing suite.
+3. **Verify.** Run `python tests/verify_x64.py`, the phase’s new UI journey, and the efficiency comparison against `out/phase-eight-x64/Paperly.exe`.
+4. **Record evidence.** Save traces and screenshots under `out/ui-uN-evidence/`. Add a section to `PROGRESS.md` and tick the phase in `TODO.md`.
+5. **Look at it.** Run the app at 100 %, 150 % and 200 % scaling, light, dark and high contrast, then compare with the canvas board. Fix visual gaps before the exit gate.
+
+Prompt to start a phase:
+
+```text
+Read docs/UI-REBUILD.md, phase U<n>, plus HANDOFF.md and Paperly-Architecture.md §§13–15.
+Work on branch ui/u<n>-<name>. Keep chrome=classic working.
+First give me a plan: files to change, new files, tests to add, risks. Wait for my OK.
+Then build it, run tests/verify_x64.py and the phase exit checks, and write evidence to out/ui-u<n>-evidence/.
+Do not add WinUI, XAML Islands, WebView2 or any new runtime. Native controls with custom draw only.
+```
+
+Export this doc as Markdown into the repo as `docs/UI-REBUILD.md` so Claude Code can read it.
+
+## Design tokens and shared pieces
+
+All colours, sizes and type live in one `src/win/theme.h` table; no other file calls `RGB()`. High contrast replaces every colour with a system colour.
+
+| Token | Light | Dark | High contrast | Used for |
+| --- | --- | --- | --- | --- |
+| `mica` | #ECEAE2 | #1B1C1A | `COLOR_WINDOW` | Title bar, sidebar, fallback when Mica is off |
+| `surface` | #F7F5EE | #20211F | `COLOR_WINDOW` | Note list, panels, sheets |
+| `paper` | #FFFDF7 | #232422 | `COLOR_WINDOW` | Editor background |
+| `rule` | #E8E3D5 | #33362F | none | Ruled lines, dividers |
+| `ink` | #22241F | #EDEAE0 | `COLOR_WINDOWTEXT` | Text |
+| `inkSecondary` | #5A5E55 | #B4B5AC | `COLOR_WINDOWTEXT` | Meta, counts, hints |
+| `accent` | #2B54C4 | #8FB0FF | `COLOR_HIGHLIGHT` | Primary button, selection, focus |
+| `onAccent` | #FFFFFF | #10142A | `COLOR_HIGHLIGHTTEXT` | Text on accent |
+| `ribbon` | #9A6216 | #E9BC70 | `COLOR_HOTLIGHT` | Ribbon marks |
+| `highlight` | #FCE7A1 | #6B5318 | `COLOR_HIGHLIGHT` | Authored highlight |
+| `success` | #3E7A4F | #7CC48F | `COLOR_WINDOWTEXT` | Saved tick |
+| `danger` | #B3261E | #FFB4AB | `COLOR_WINDOWTEXT` | Save errors, delete |
+
+**Sizes in DIP.** Spacing 4, 8, 12, 16, 24, 32. Radius 6 for controls, 8 for rows and cards, 10 for surfaces, 12 for sheets. Row height 32 in the sidebar, 36 for the primary button, 46 for the toolbar, 44 for the title bar.
+
+**Type.** Chrome uses Segoe UI Variable Text, falling back to Segoe UI: 17 semibold for headings, 13.5 for body, 12 for meta, 11.5 caps for section labels. Content fonts are unchanged: Segoe Print 19 on a 32 DIP rule, Segoe Script titles, Consolas or Cascadia Mono 13.5 for code.
+
+**Shared pieces, built once in U0 and reused everywhere**
+
+| Piece | File | What it does |
+| --- | --- | --- |
+| `Theme` | `theme.h/.cpp` | Resolves tokens for light, dark and high contrast; replaces the colours in `palette()` |
+| `Canvas` | `canvas.h/.cpp` | Rounded fills and strokes, text with ellipsis, icons, focus rings, on one cached back buffer per control |
+| `Icons` | `icons.h` | About 35 stroke icons as path data at 16 and 20 DIP; no image files |
+| `Commands` | `commands.h/.cpp` | One table of every command: id, title, keywords, shortcut, enabled check, handler |
+| `Popup` | `popup.h/.cpp` | Non-activating popup for menus, the slash menu, the selection bubble and toasts |
+| `Sheet` | `sheet.h/.cpp` | In-window modal panel over a scrim, with a focus trap, Esc and Enter |
+| `Uia` | `uia.h/.cpp` | Names, roles and states for owner-drawn parts; announcements for status changes |
+
+## Phase U0 · Foundations
+
+U0 builds the shared pieces and settles one open question by measurement: which renderer draws anti-aliased chrome inside the memory budget. Nothing visible changes yet.
+
+**Build**
+
+1. `Theme` with the token table above. Move every colour out of `palette()` in `main.cpp` into it. Read `AppsUseLightTheme` and `SPI_GETHIGHCONTRAST` as today, and handle `WM_SETTINGCHANGE` for live switching.
+2. A renderer spike, recorded as an architecture decision record. GDI `RoundRect` has jagged corners, so compare two options on rounded rectangles, icons and text:
+   - **GDI+** (`gdiplus.dll`): anti-aliased paths, small footprint, no GPU device.
+   - **Direct2D DC render target + DirectWrite**: best text and colour emoji, but loads a heavier stack. §03 says Direct2D stays optional and starts lazily.
+   - Pick the one that keeps the §06 gate (≤ 50 MiB private working set for a normal note at idle) with at least 4 MiB headroom. Keep plain GDI as the fallback for remote sessions and render failures, as §03 requires.
+3. `Canvas` on the chosen renderer, with one back buffer per control that is reused and freed on hide.
+4. `Icons`: about 35 stroke icons (plus, search, inbox, clock, ribbon, question, trash, settings, sort, more, bold, italic, highlight, list, checklist, quote, code, link, export, pin, calendar, undo, check, close, chevrons and others).
+5. `Commands`: move every `AppendMenuW` id into one table. Menus, accelerators, the palette and the toolbar all read from it.
+6. `Uia`: extend the existing `nameControl()` helper to set role and state on owner-drawn controls. Add `announce(text)` using `UiaRaiseNotificationEvent`, keeping the current `EVENT_OBJECT_NAMECHANGE` as fallback.
+7. The `chrome=new|classic` flag in `writing.ini`.
+
+**Exit gate**
+
+- [ ] New `theme_test.cpp` in CTest checks every text and background pair: ≥ 4.5:1 for text, ≥ 3:1 for focus rings, in light and dark.
+- [ ] The renderer decision record lists private working set, private commit, startup time and Quick Note p95 for each option.
+- [ ] Every command in the menus exists in `Commands`, checked by a test that walks the menu handles.
+- [ ] `chrome=classic` passes every existing suite unchanged.
+
+## Phase U1 · Title bar, no menu bar, Ctrl+K
+
+U1 gives the biggest visible change for the least risk: the menu bar goes, and every command moves into one search box. Canvas boards 1, 2 and 3.
+
+**Build**
+
+1. **Custom title bar.** Handle `WM_NCCALCSIZE` so the client area covers the caption but keeps the resize border, then call `DwmExtendFrameIntoClientArea`. Set `DWMWA_SYSTEMBACKDROP_TYPE` to Mica on Windows 11 22H2 and later; elsewhere paint `mica`. In `WM_NCHITTEST` return `HTCAPTION` for empty title bar space and `HTMINBUTTON`, `HTMAXBUTTON` and `HTCLOSE` for the caption buttons, so the Snap Layouts flyout still works. Paint caption buttons at Windows 11 sizes (46 × 44 DIP). Handle the maximised border offset and per-monitor DPI changes.
+2. **Remove the menu bar.** Call `SetMenu(nullptr)`. Keep the HMENUs for right-click menus and the ⋯ overflow buttons. Accelerators stay the same. Alt or F10 alone opens the palette in command mode.
+3. **Ctrl+K palette** (board 3). A `WS_POPUP` window owned by the main window: a native EDIT for the query and an owner-data ListView for results. Results come from the existing `Panels::run()` reader thread and generation check. Groups: Notes (25, more on scroll), Commands from `Commands`, Notebooks.
+4. **Simpler search choices.** The user picks Everything, Titles, Note text or Exact characters. These map to the current scopes and to `SearchMode::literal`. Prefix matching on the last word is automatic while typing, so “Prefix” is no longer a choice.
+5. **In-note find bar.** Replace `FindTextW` with a slim bar at the top of the paper: query, “3 of 12”, previous and next, match case, close. F3, Shift+F3 and Esc work as today.
+6. **Title bar search pill** opens the palette. Typing `>` in it shows commands only; `#` filters by notebook.
+
+**Remove**: `CreateMenu` bar setup in `main.cpp`, `FindTextW` and its `findWindow_` message loop handling.
+
+**Exit gate**
+
+- [ ] Every command in `Commands` can be found and run from the palette, checked by a test that walks the table.
+- [ ] Search p95 to first 25 hits stays ≤ 200 ms on the 10,000-note benchmark; stale results applied to the UI stay at zero.
+- [ ] Snap Layouts, Aero Snap, double-click to maximise, drag between monitors at different DPI and the system menu (Alt+Space) all work.
+- [ ] Narrator reads the palette as a search box with a results list and announces the result count.
+
+## Phase U2 · Sidebar and note list
+
+U2 is the largest phase: the combo box, list box and nine buttons in `panels.cpp` become a sidebar and a rich note list. Canvas boards 1, 2 and 4.
+
+**Build**
+
+1. **Sidebar** (232 DIP). An owner-drawn ListView in report mode with no header. Fixed rows: New note (primary), Inbox, Today, Recent, Ribbons, Review, Trash. Then a “Notebooks” label with +, then one row per notebook with its cover colour and note count, then Settings at the bottom. Drag a notebook to reorder it.
+2. **Note list** (300 DIP). An `LVS_OWNERDATA` ListView. Each row is 3 lines: title, a 2-line snippet, then date and ribbon or question counts. Pinned notes sit at the top under a small “Pinned” label.
+3. **Paging becomes scrolling.** Keep the keyset cursors from `library.cpp`. When the visible range comes within 10 rows of the end (`LVN_ODCACHEHINT`), fetch the next 50.
+4. **Data.** Extend `browse()` to return a snippet (the first 140 characters after the title), `updated_at`, and counts of ribbons and questions. Compute these in the reader transaction; never on the UI thread.
+5. **Actions on a row.** Enter opens. F2 renames in place. Delete moves to Trash with an Undo toast. Ctrl+Shift+↑/↓ reorders. Drag a row onto a sidebar notebook to move it. Right-click gives Open, Rename, Move to…, Pin, Copy as Markdown and Move to Trash.
+6. **Trash** uses the same list, with Restore and Delete forever in the row menu and Empty Trash in the header ⋯.
+7. **Responsive widths.** ≥ 1180 DIP: sidebar, list and editor. 860–1179: the sidebar becomes a 56 DIP icon rail (board 4). < 860: the list becomes a drawer (Ctrl+O). Quick Note shows none of them.
+
+**Remove**: `booksBox`, `bookMenu`, `modeBox`, `scopeBox`, `resultsList`, `matchInfo`, `previousHits`, `nextHits`, `openHit`, `hideLibrary`, and the 20-item popup in `showInbox()`.
+
+**Exit gate**
+
+- [ ] Note switch p95 ≤ 180 ms to an editable 64 KiB note on the 10,000-note benchmark (`tests/library_ui.py`).
+- [ ] Scrolling from the top to the bottom of 10,000 notes holds the typing and dispatch budgets, and private commit grows < 5 MiB.
+- [ ] Keyboard only: reach, open, rename, move, reorder, pin and trash a note.
+- [ ] Narrator reads a row as “Collections Framework, Java Notes, today 9:41, 1 ribbon, 2 questions”.
+- [ ] High contrast shows system colours and a visible focus rectangle on every row.
+
+## Phase U3 · Editor chrome and easier writing
+
+U3 makes writing need fewer clicks: formatting happens as you type, and the toolbar becomes optional. Canvas boards 1, 7 and 8.
+
+**Build**
+
+1. **Format toolbar.** A native Toolbar with custom draw, reading `Commands`. Buttons reflect the current selection (bold on, role Heading 2) from `EN_SELCHANGE`. When narrow, low-use buttons move into ⋯.
+2. **Paper styles.** One “Aa Paper” menu replaces five View menu toggles. Presets: Notebook (Segoe Print, ruled, cursive title), Clean (Segoe UI, plain), Study (handwriting, ruled, wide margin), Night (dark paper). Each preset writes the existing appearance token, so no schema change. “Make default for this notebook” stays.
+3. **Format as you type.** At the start of a paragraph: ` #  ` ` ##  ` ` ###  ` headings, ` -  ` or ` *  ` list, ` >  ` quote, ` [ ]  ` checklist (after U6), ```` ``` ```` then Enter for code. Inline: `**bold**`, `_italic_`, `==highlight==`. Each conversion is a semantic edit in `editor_document`, so Ctrl+Z right after it restores the typed characters in one step. Never runs inside code, during IME composition (`composing_`), or when Settings turns it off.
+4. **Slash menu.** Typing `/` at the start of a paragraph or after a space opens a small list at the caret (`EM_POSFROMCHAR`): Heading 1–3, List, Checklist, Quote, Code, Ribbon, Question, Link to note, Today’s date. Typing filters it; Enter applies; Esc leaves a literal `/`.
+5. **Selection bubble** (board 8). After a mouse selection, a small non-activating bar appears above it: Bold, Italic, Highlight, Link, Ribbon, Ask a question, Copy as Markdown. Ctrl+. opens it from the keyboard. It never takes focus from Rich Edit.
+6. **Code block chrome.** A language label and a Copy button at the block’s top right. Copy uses `CF_UNICODETEXT` with CRLF, as the clipboard contract in §14 requires.
+7. **Margin chips.** The “R” and “?” buttons become 28 DIP owner-drawn buttons with a ribbon icon and a “?” disc, named for Narrator.
+8. **Quiet saving.** The footer shows “Saved”. “Saving…” appears only after 400 ms. Errors move to the banner in U7.
+9. **Hide toolbar while typing** (setting, on by default). After 2 s of typing the toolbar fades; moving the mouse or pressing Alt brings it back. Reduced and Off motion hide it without a fade.
+
+**Exit gate**
+
+- [ ] One Ctrl+Z after any autoformat restores the literal characters; redo reapplies it.
+- [ ] Hindi Phonetic composition never triggers autoformat or the slash menu; provisional text stays out of autosave.
+- [ ] The slash menu and bubble never open inside code blocks, never steal focus, and close on Esc and on typing elsewhere.
+- [ ] Key-to-present p95 ≤ 32 ms with the toolbar visible and with it hidden (`tests/capture.py`).
+- [ ] Undo groups and history limits (100 groups, 4 MiB) behave as before (`tests/surface_test.cpp`, `migration_test.cpp`).
+
+## Phase U4 · Sheets instead of dialogs, and Settings
+
+U4 removes every `DIALOGEX` box from `Paperly.rc`. Each one becomes an in-place edit, a small popover or a sheet inside the window, all themed in dark mode. Canvas boards 5 and 11.
+
+| Today (`Paperly.rc`) | Becomes | Notes |
+| --- | --- | --- |
+| `IDD_NAME` rename, create notebook | Inline rename in the list (F2); new notebook row in the sidebar | No modal at all |
+| `IDD_MOVE` | “Move to…” popover with a filter box, plus drag to the sidebar | Shows the destination style preview, as §02 asks |
+| `IDD_PERSONAL` writing font | Part of the Paper style menu: “Custom font…” | Font list is still enumerated only when opened |
+| `IDD_SOURCE` | Note info popover: source, created, edited, words, versions | Source still stored separately from the text |
+| `IDD_REVISION` | Version history view (U6) | Restore still creates a new revision |
+| `IDD_REVIEW` | Revision in place and the Study panel (U5) |  |
+| Export 400 and 420 | One Export sheet with a live preview (board 5) | The Save As picker stays the real Windows dialog, as §14 requires |
+| View menu, Quick Note shortcut menu, File › Back Up and Restore | Settings page (board 11) |  |
+
+**Build**
+
+1. `Sheet`: a scrim painted over the window, a 12 DIP-radius panel holding native controls, a focus trap, Esc to cancel, Enter for the default button. Fades in 120 ms under Full motion, appears instantly otherwise.
+2. Dark mode for native controls: `SetWindowTheme(h, L"DarkMode_Explorer", nullptr)` for scroll bars and lists, `DarkMode_CFD` for edit and combo boxes, plus `WM_CTLCOLOR*` brushes from `Theme`. Use only documented calls.
+3. **Export sheet.** Scope as one choice (This note, Selected notes, Whole notebook). Chapters as a checklist you can drag to reorder. Format as three cards that say what each is for. Options change with the format. The preview renders the current page through the existing preview path, refreshed 300 ms after the last change.
+4. **Settings page**, a full view in the content area, with sections: Appearance (theme, default paper style, zoom), Writing (format as you type, hide toolbar while typing, word wrap), Quick Note (global shortcut, open in Inbox or a chosen notebook), Motion (Follow Windows, Full, Reduced, Off), Library (location, back up now, automatic backups, restore, open data folder), About.
+
+**Exit gate**
+
+- [ ] `tests/export_ui.py` drives the new sheet and still checks the real Save As picker, sharing violations and cancel.
+- [ ] Every sheet can be finished keyboard-only; Esc always returns focus to where it was.
+- [ ] No white dialog appears in dark mode anywhere, checked by screenshots of each sheet in both themes.
+- [ ] `Paperly.rc` holds only the manifest, version resources, \`IDD\_REVIEW\` (removed in U5) and \`IDD\_REVISION\` (removed in U6).
+
+## Phase U5 · Study and spaced review
+
+U5 moves revision onto the page itself and adds spaced review, so questions come back on the day you are about to forget them. It also lands the one v6 migration that U6 needs. Canvas boards 4 and 10.
+
+**Build**
+
+1. **Schema v6 migration**, following the existing pattern in `migration.cpp`: publish a verified `.v5-backup`, then one transaction. All of v6 lands here, so there is a single upgrade and a single backup (see the schema section below).
+2. **Study panel** (320 DIP, right side). Tabs: Outline, Ribbons, Questions. A “Needs placement” card lists detached questions with Reattach to caret and Remove, replacing the `marksList` buttons.
+3. **Revision in place.** The editor turns read-only. Each answer paragraph is covered by a painted paper slip drawn by the motion overlay window, so Rich Edit’s text is untouched. Space reveals, ← and → move, Esc ends. The panel shows the question, progress and Reveal.
+4. **Spaced review.** After Reveal, four buttons: Again, Hard, Good, Easy (keys 1–4). Scheduling is a small SM-2 variant: Again sets the interval to 1 day and lowers ease by 0.2; Hard multiplies the interval by 1.2; Good by ease (starts at 2.5); Easy by ease × 1.3. Ease stays between 1.3 and 3.0.
+5. **Review in the sidebar** shows how many questions are due. Opening it starts a session across all notebooks, oldest due first, capped at 30 per session with “Continue” for more.
+6. Revision mode without scheduling still works on one note, as today.
+
+**Exit gate**
+
+- [ ] `migration_test.cpp` upgrades every v1–v5 fixture to v6, verifies the `.v5-backup`, and refuses a newer schema as today.
+- [ ] Review state survives question edits, detach, reattach, undo, version restore, Trash and restore.
+- [ ] Deleting a question removes its review row; exports are unchanged.
+- [ ] A 200-question review session holds the typing and memory budgets; no answer text is ever drawn before Reveal.
+
+## Phase U6 · New features
+
+U6 adds nine features chosen for how Paperly is used: capture from AI chats and the browser, study notes, interview prep and lists. Each is its own small branch and can ship alone. Canvas boards 7–12 and 14.
+
+| Feature | Why it is worth it | Storage | Size |
+| --- | --- | --- | --- |
+| Smart paste from AI chats | Answers copied from Claude or ChatGPT arrive as Markdown; today they paste as raw `#` and ```` ``` ```` | None | S |
+| Copy as Markdown, Copy for AI | Send a note back to an AI chat with headings and code intact | None | S |
+| Checklists | Shopping lists and to-dos, named in §01 | Block kind `task` with `attr_json` `{"done":true}` | M |
+| Note links and backlinks | Study notes refer to each other (“see HashMap”) | Link span with target note id | M |
+| Pin and Today | Keep 3–5 notes at hand; one dated journal note a day | `notes.pinned_at` | S |
+| Sort Inbox | Quick Notes pile up; file them in seconds | None | S |
+| Version history with differences | See what changed before restoring | None (reads revisions) | M |
+| Automatic backups | Durability without sync or accounts | Files on disk | S |
+| Ctrl+Tab and back/forward | Jump between the 2–3 notes you are working across | In memory | S |
+
+**Build notes**
+
+1. **Smart paste.** On Ctrl+V, if the text has Markdown structure (a fenced block, or two or more lines starting with `#`, ` -  `, ` >  ` or ` 1.  `), convert it to blocks and spans through the same path as typing shortcuts. Show a toast “Formatted from Markdown · Undo”; Undo gives plain text in one step. Ctrl+Shift+Alt+V always pastes plain. Code fences keep every character, as §14 requires.
+2. **Copy as Markdown.** Title as `#`, headings, lists, quotes, ```` ``` ```` code with language, `==highlight==`, `- [ ]` tasks, links as `[[Title]]`. “Copy for AI” adds one line with the notebook and source. Available on a note, a selection and in the bubble.
+3. **Checklists.** ` [ ]  ` or the slash menu makes a task. Clicking the box or Ctrl+Shift+Enter toggles it as one undo step. Done items show struck through in `inkSecondary`. Exports: TXT `[ ]` and `[x]`, EPUB and PDF a box glyph.
+4. **Note links.** `[[` opens a title search popup; Enter inserts a link span holding the note id, so renames never break it. Ctrl+click or Enter on a link opens the note, as §14 asks for intentional activation. A “Linked from” footer below the last block lists backlinks. A link to a trashed note shows struck through.
+5. **Pin and Today.** Pin from the row menu or Ctrl+Shift+P; pinned notes sit at the top of their notebook. Today (Ctrl+D) opens or creates a note titled like “Sat 19 Dec 2026” in the notebook chosen in Settings (default Journal), caret at the end.
+6. **Sort Inbox** (board 9). One Inbox note at a time, large. Keys 1–9 move it to a notebook, P pins, Del trashes, → skips. Shows “4 of 12” and ends on “Inbox is empty”. One notebook is marked “suggested”: the one holding the most FTS matches for the note’s five rarest words, computed on the reader thread.
+7. **Version history** (board 12). Versions grouped by day with time and size change. Selecting one shows it read-only with differences against now: added text underlined in `success`, removed text struck in `danger`. Diff by block id first, then words inside changed blocks; blocks over 64 KiB show “changed” without word detail. Restore creates a new revision, as today.
+8. **Automatic backups.** Once a day, 60 s after launch on a low-priority thread, run the existing online backup into `%LOCALAPPDATA%\Paperly\Backups`. Keep 7 daily and 4 weekly copies. Settings can point it at any folder, such as a OneDrive folder, which gives an off-device copy without building sync. Typing pauses the backup step loop; it never runs during Quick Note capture.
+9. **Ctrl+Tab** shows the last 8 notes while Ctrl is held. Alt+← and Alt+→ move through notes opened this session.
+
+**Exit gate**
+
+- [ ] Smart paste round-trips: copy as Markdown, paste back, and the blocks, spans and code bytes are identical.
+- [ ] Checklist state and link targets survive save, reopen, undo, version restore, backup and restore, and all three export formats.
+- [ ] Renaming or moving a linked note keeps every link; backlinks update within one save.
+- [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
+
+## Phase U7 · Feedback, first run, cleanup and release
+
+U7 finishes the edges people notice, deletes the old UI, and qualifies Paperly 0.9.0 the same way 0.8.0 was qualified. Canvas boards 6, 13 and 14.
+
+**Build**
+
+1. **Undo toasts instead of confirmations.** Move to Trash, Move to notebook, remove notebook and Sort Inbox actions show “Moved to Trash · Undo” for 6 s at the bottom of the window. Confirmations stay only for what cannot be undone: Empty Trash, Delete forever, Restore library.
+2. **Save error banner.** A failed save shows a banner above the paper until it is fixed: “Couldn’t save. Your text is safe in this window.” with Retry and Save a copy…. It replaces today’s status text and `retry_`/`copyFile_` buttons, and is announced once to Narrator.
+3. **Empty states** with one action each: empty notebook (New note, tip: Ctrl+K), no search results (try Exact characters), empty Trash, nothing due in Review (next due date).
+4. **First-run welcome** (board 13): three short cards on one sheet. Ctrl+Alt+N for Quick Note from anywhere; pick a paper style; Ctrl+K finds anything. Skippable, shown once (`writing.ini` `[Editor] welcomed=1`), never shown in Quick Note.
+5. **Keyboard sheet** (Ctrl+/): every shortcut from `Commands`, searchable.
+6. **Quick Note** (board 6): notebook picker in its title bar, “Keep on top” pin, Done (Ctrl+Enter) as the one primary button, “Open in Paperly”.
+7. **Delete the old UI**: the `chrome` flag, the classic menu code, the old `Panels` controls, the remaining dialogs, and their tests.
+
+**Release qualification**
+
+- [ ] Every §06 gate on the reference laptop, compared with 0.8.0 using `tests/qualify.py` and `tests/compare_builds.py`.
+- [ ] Endurance: ≤ 5 MiB retained growth between cycles 20 and 200, with GDI and USER object counts flat.
+- [ ] Accessibility: a full capture-to-export journey with Narrator, keyboard only, and high contrast, at 100–200 % and across monitors with different DPI.
+- [ ] Upgrade from an installed 0.8.0 library through the v6 migration, then restore its backup.
+- [ ] Signed Setup and portable ZIP, as in `packaging/CHECKLIST.md`.
+
+## Schema v6, risks and order of work
+
+**Schema v6** lands once, at the start of U5, after a verified `.v5-backup`. It matches the v5 tables in `src/store/migration.cpp`.
+
+```sql
+-- Pin (U6)
+ALTER TABLE notes ADD COLUMN pinned_utc TEXT;            -- NULL = not pinned
+CREATE INDEX notes_pinned ON notes(notebook_id, pinned_utc) WHERE pinned_utc IS NOT NULL;
+
+-- Spaced review (U5): stored on the anchor row so it moves with the question
+ALTER TABLE anchors ADD COLUMN due_utc TEXT;              -- NULL = never reviewed
+ALTER TABLE anchors ADD COLUMN interval_days REAL NOT NULL DEFAULT 0;
+ALTER TABLE anchors ADD COLUMN ease REAL NOT NULL DEFAULT 2.5;
+ALTER TABLE anchors ADD COLUMN reviews INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE anchors ADD COLUMN lapses INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX anchors_due ON anchors(due_utc) WHERE question = 1;
+
+-- Note links (U6): spans.kind has CHECK(kind BETWEEN 0 AND 3), so rebuild the table
+-- with CHECK(kind BETWEEN 0 AND 4); kind 4 = link, value = target note id as text.
+CREATE INDEX spans_link ON spans(value) WHERE kind = 4;
+
+-- Checklists (U6): no change. blocks.kind TEXT gains 'task'; done state in attr_json {"done":true}.
+```
+
+The save path rewrites anchor rows from `EditorDocument`, so the review columns must travel through the in-memory annotation struct and the `revisions.annotations` text, or a save will reset them. U5’s exit gate checks this.
+
+**Risks**
+
+| Risk | Where | Guard |
+| --- | --- | --- |
+| Custom title bar breaks Snap, maximise or DPI moves | U1 | `chrome=classic` fallback until U7; test on two monitors at different scaling |
+| Owner-drawn controls lose Narrator support | U2, U3 | Native HWNDs with custom draw; a Narrator check in every exit gate |
+| New renderer costs memory or startup time | U0 | Measured decision record; create it lazily after the editor accepts input |
+| Autoformat surprises people | U3, U6 | One-step undo, never in code or IME, a Settings switch |
+| Review state lost on save | U5 | Carry fields through `EditorDocument`; round-trip test |
+| Scope grows past a release | U6 | Each feature is its own branch; 0.9.0 can ship without any of them |
+
+**Order of work.** U0 to U4 run in sequence because each builds on the last. U5 must land before U6, because it carries the v6 migration. U6’s nine features can then go in any order. U7 closes the release.
+
+*Diagram: U5 carries the v6 migration, so it lands before U6 (build order · 8 phases, v6 migration in U5)*
+
+Every box ends with a green build that can ship; the U6 features are independent of each other.

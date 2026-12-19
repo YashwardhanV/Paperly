@@ -1,6 +1,7 @@
-add_executable(Paperly WIN32 main.cpp export.cpp motion.cpp panels.cpp surface.cpp activation.cpp text.cpp worker.cpp Paperly.rc)
+add_executable(Paperly WIN32 main.cpp canvas.cpp commands.cpp export.cpp motion.cpp panels.cpp surface.cpp
+  activation.cpp text.cpp theme.cpp uia.cpp worker.cpp Paperly.rc)
 target_compile_definitions(Paperly PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
-target_link_libraries(Paperly PRIVATE paperly_export paperly_store advapi32 comctl32 comdlg32 dwmapi ole32 oleacc uuid shell32 shlwapi user32 gdi32 imm32)
+target_link_libraries(Paperly PRIVATE paperly_export paperly_store advapi32 comctl32 comdlg32 dwmapi ole32 oleacc oleaut32 uuid shell32 shlwapi user32 gdi32 imm32)
 if(MSVC)
   target_link_options(Paperly PRIVATE /MANIFEST:NO $<$<CONFIG:Release>:/DEBUG:FULL>)
 else()

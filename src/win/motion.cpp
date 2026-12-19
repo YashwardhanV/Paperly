@@ -1,4 +1,5 @@
 #include "motion.h"
+#include "theme.h"
 
 #include <richedit.h>
 #include <algorithm>
@@ -159,7 +160,7 @@ void Motion::capture(Effect effect, NoteId target, const Surface& paper, const E
     SendMessageW(editor_, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(snapshot_), PRF_CLIENT | PRF_ERASEBKGND);
     paper.draw(editor_, doc, snapshot_);
     const bool cue = effect == Effect::locate || effect == Effect::highlight;
-    SetPixelV(snapshot_, width_, 0, cue ? RGB(255, 185, 42) : RGB(0, 0, 0));
+    SetPixelV(snapshot_, width_, 0, cue ? motionCue : motionShadow);
     event("capture", duration_cast<microseconds>(Clock::now() - start_).count());
 }
 
@@ -182,7 +183,7 @@ void Motion::chrome(Effect effect, NoteId target, int width, HBRUSH background, 
         SendMessageW(child, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(snapshot_), PRF_CLIENT | PRF_ERASEBKGND);
         RestoreDC(snapshot_, saved);
     }
-    SetPixelV(snapshot_, width_, 0, RGB(0, 0, 0));
+    SetPixelV(snapshot_, width_, 0, motionShadow);
 }
 
 // Bound work by visible display lines, including wrapped lines and a zero-width bookmark.

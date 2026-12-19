@@ -1,4 +1,5 @@
 #pragma once
+#include "commands.h"
 #include "editor_document.h"
 #include "library.h"
 
@@ -11,12 +12,6 @@
 namespace paperly {
 constexpr UINT marginMessage = WM_APP + 12, firstMarker = 600;
 constexpr UINT pageMessage = WM_APP + 10, scanMessage = WM_APP + 11;
-enum PanelCommand : UINT {
-    searchLibrary = 400, booksBox, searchBox, modeBox, scopeBox, resultsList, previousHits, nextHits,
-    matchInfo, openHit, newPage, createBook, renameBook, removeBook, renamePage, movePage, pageUp,
-    pageDown, bookUp, bookDown, toggleSidebar, studyPanel, ribbon, question, outline, revisionMode,
-    marksList, gotoMark, reattach, removeMark, panelClose, studyInfo, bookMenu, hideLibrary
-};
 
 std::optional<std::string> ask(HWND owner, const wchar_t* caption, const wchar_t* label,
                                const std::string& initial = {}, bool optional = false, int limit = 256);

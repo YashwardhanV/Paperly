@@ -10,7 +10,8 @@ paperly_first_party(paperly_migration_test)
 add_test(NAME phase_one_migration
          COMMAND paperly_migration_test "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/phase_one.sql")
 
-add_executable(paperly_surface_test surface_test.cpp ../src/win/surface.cpp ../src/win/text.cpp)
+add_executable(paperly_surface_test surface_test.cpp ../src/win/surface.cpp ../src/win/text.cpp
+  ../src/win/theme.cpp ../src/win/uia.cpp)
 target_include_directories(paperly_surface_test PRIVATE ../src/win)
 target_compile_definitions(paperly_surface_test PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
 target_link_libraries(paperly_surface_test PRIVATE paperly_store comdlg32 ole32 oleacc oleaut32 gdiplus uuid shell32 user32 gdi32)
@@ -35,3 +36,34 @@ target_compile_definitions(paperly_export_test PRIVATE UNICODE _UNICODE NOMINMAX
 target_link_libraries(paperly_export_test PRIVATE paperly_export comdlg32 ole32 uuid shell32 user32)
 paperly_first_party(paperly_export_test)
 add_test(NAME phase_six_export COMMAND paperly_export_test)
+
+# U0 foundations: theme tokens, the command table, the chrome canvas and accessibility.
+set(PAPERLY_UI_DEFINITIONS UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
+
+add_executable(paperly_theme_test theme_test.cpp ../src/win/theme.cpp)
+target_include_directories(paperly_theme_test PRIVATE ../src/win)
+target_compile_definitions(paperly_theme_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
+target_link_libraries(paperly_theme_test PRIVATE advapi32 user32)
+paperly_first_party(paperly_theme_test)
+add_test(NAME ui_theme COMMAND paperly_theme_test)
+
+add_executable(paperly_commands_test commands_test.cpp ../src/win/commands.cpp)
+target_include_directories(paperly_commands_test PRIVATE ../src/win)
+target_compile_definitions(paperly_commands_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
+target_link_libraries(paperly_commands_test PRIVATE user32)
+paperly_first_party(paperly_commands_test)
+add_test(NAME ui_commands COMMAND paperly_commands_test)
+
+add_executable(paperly_canvas_test canvas_test.cpp ../src/win/canvas.cpp)
+target_include_directories(paperly_canvas_test PRIVATE ../src/win)
+target_compile_definitions(paperly_canvas_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
+target_link_libraries(paperly_canvas_test PRIVATE comctl32 gdi32 user32)
+paperly_first_party(paperly_canvas_test)
+add_test(NAME ui_canvas COMMAND paperly_canvas_test)
+
+add_executable(paperly_uia_test uia_test.cpp ../src/win/uia.cpp)
+target_include_directories(paperly_uia_test PRIVATE ../src/win)
+target_compile_definitions(paperly_uia_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
+target_link_libraries(paperly_uia_test PRIVATE ole32 oleacc oleaut32 uuid user32)
+paperly_first_party(paperly_uia_test)
+add_test(NAME ui_accessibility COMMAND paperly_uia_test)

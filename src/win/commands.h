@@ -1,0 +1,96 @@
+#pragma once
+// One table of every command. Menus and accelerators are generated from it, and
+// the U1 palette and U3 toolbar will read it too. Command ids are part of the
+// test-harness contract: tests send WM_COMMAND and read menu states by number,
+// so never renumber an existing command.
+
+#include <windows.h>
+
+#include <array>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace paperly {
+constexpr UINT saveCommand = 200, quickCommand = 201, doneCommand = 202, inboxCommand = 203;
+constexpr UINT retryCommand = 204, copyFileCommand = 205, exitCommand = 206, copyCommand = 207;
+constexpr UINT pasteCommand = 208, cutCommand = 209;
+constexpr UINT hotkeyDefault = 210, hotkeyAlternate = 211, hotkeyOff = 212;
+constexpr UINT undoCommand = 213, redoCommand = 214, historyCommand = 215, trashCommand = 216;
+constexpr UINT trashListCommand = 217, emptyTrashCommand = 218, backupCommand = 219, restoreLibraryCommand = 220;
+constexpr UINT exportCommand = 221, recoverCommand = 222;
+constexpr UINT findCommand = 223, nextCommand = 224, previousCommand = 225;
+constexpr UINT systemTheme = 226, lightTheme = 227, darkTheme = 228;
+constexpr UINT readingFont = 229, writingFont = 230, codeFont = 231;
+constexpr UINT ruledPaper = 232, wordWrap = 233;
+constexpr UINT personalFont = 234, cursiveTitle = 235, defaultsCommand = 236, inheritCommand = 237;
+constexpr UINT zoomIn = 238, zoomOut = 239, zoomReset = 240, focusCommand = 241, leaveCommand = 242;
+constexpr UINT pasteCode = 243, sourceCommand = 244, moreCommand = 245;
+constexpr UINT roleBase = 250, alignBase = 260, nestCommand = 264, unnestCommand = 265;
+constexpr UINT inkBase = 270, italicCommand = 280, boldCommand = 281, highlightCommand = 282;
+constexpr UINT motionBase = 290;
+
+// Library and study panel commands and control ids, in their Phase 4 order.
+enum PanelCommand : UINT {
+    searchLibrary = 400, booksBox, searchBox, modeBox, scopeBox, resultsList, previousHits, nextHits,
+    matchInfo, openHit, newPage, createBook, renameBook, removeBook, renamePage, movePage, pageUp,
+    pageDown, bookUp, bookDown, toggleSidebar, studyPanel, ribbon, question, outline, revisionMode,
+    marksList, gotoMark, reattach, removeMark, panelClose, studyInfo, bookMenu, hideLibrary
+};
+
+enum class Menu : unsigned char { none, bar, file, hotkey, edit, library, organize, study, view, motion, format, ink };
+
+// An accelerator: ACCEL modifier flags (FCONTROL, FSHIFT, FALT) and a virtual key.
+struct Key {
+    BYTE modifiers{};
+    WORD key{};
+    constexpr explicit operator bool() const { return key != 0; }
+};
+
+enum CommandFlags : unsigned {
+    normalOnly = 1u << 0,     // Needs the library: hidden in Quick Note.
+    quickOnly = 1u << 1,      // Only meaningful in Quick Note.
+    contextual = 1u << 2,     // Acts on a panel selection or opens a menu; not listed in the palette.
+    grayedAtStart = 1u << 3,
+    checkedAtStart = 1u << 4,
+};
+
+// What the enabled checks need to know about the window.
+struct CommandState {
+    bool quick{}, conflict{}, canNest{}, canUnnest{};
+};
+
+struct CommandInfo {
+    UINT id;
+    Menu menu;                  // Where the classic menu shows it, or none.
+    const wchar_t* label;       // Menu text with its & mnemonic and without the shortcut.
+    const wchar_t* title;       // Palette title; nullptr derives it from label.
+    const wchar_t* keywords;    // Extra words the palette matches.
+    std::array<Key, 3> keys;    // The first one is shown in menus.
+    unsigned flags;
+    bool (*enabled)(const CommandState&);
+};
+
+std::span<const CommandInfo> commandTable();
+const CommandInfo* lookupCommand(UINT id);
+// Plain title for search and the palette: no mnemonic, no trailing ellipsis.
+std::wstring commandTitle(const CommandInfo& command);
+std::wstring shortcutText(Key key);
+// label, then a tab and the first shortcut, as classic menus show it.
+std::wstring menuText(const CommandInfo& command);
+bool commandAvailable(const CommandInfo& command, const CommandState& state);
+
+// The classic menus, built from the table. bar holds File, Edit, Library, View
+// and Format. organize and study are left detached: the window attaches them
+// outside Quick Note. Call DestroyMenu on whatever is not attached to a window.
+struct MenuSet {
+    HMENU bar{}, file{}, hotkey{}, edit{}, library{}, organize{}, study{}, view{}, motion{}, format{}, ink{};
+};
+MenuSet buildClassicMenus();
+const wchar_t* menuTitle(Menu menu);
+// Applies every enabled check in the table to the items of menu and its submenus.
+void enableCommands(HMENU menu, const CommandState& state);
+
+std::vector<ACCEL> acceleratorKeys();
+HACCEL createAccelerators();
+}

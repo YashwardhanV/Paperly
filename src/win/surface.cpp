@@ -117,7 +117,7 @@ void applyBlock(HWND editor, const Surface& surface, BlockStyle style, bool defa
     if (role == Role::quote) font.dwEffects |= CFE_ITALIC;
     font.yHeight = size * 15;
     font.crTextColor = surface.ink;
-    font.crBackColor = code && !surface.contrast ? (surface.dark ? RGB(48,50,51) : RGB(230,232,233)) : surface.paper;
+    font.crBackColor = code && !surface.contrast ? surface.code : surface.paper;
     lstrcpynW(font.szFaceName, name, LF_FACESIZE);
     if (defaults) SendMessageW(editor, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&font));
     SendMessageW(editor, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&font));
@@ -152,15 +152,6 @@ bool editSource(HWND owner, std::wstring& value) {
                            reinterpret_cast<LPARAM>(&picker)) == IDOK;
 }
 
-void nameControl(HWND control, const wchar_t* name) {
-    IAccPropServices* properties{};
-    if (SUCCEEDED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER,
-                                   IID_IAccPropServices, reinterpret_cast<void**>(&properties)))) {
-        properties->SetHwndPropStr(control, OBJID_CLIENT, CHILDID_SELF, PROPID_ACC_NAME, name);
-        properties->Release();
-    }
-}
-
 int topAnchor(HWND editor) {
     const auto line = SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0);
     return static_cast<int>(SendMessageW(editor, EM_LINEINDEX, line, 0));
@@ -172,19 +163,27 @@ void restoreAnchor(HWND editor, int anchor) {
     SendMessageW(editor, EM_LINESCROLL, 0, line - SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0));
 }
 
-void Surface::resolve(const Appearance& value, bool night, bool highContrast) {
+void Surface::resolve(const Appearance& value, const Theme& theme) {
     appearance = value;
-    dark = night;
-    contrast = highContrast;
+    dark = theme.dark();
+    contrast = theme.contrast();
     body = value.face == Face::handwriting ? L"Segoe Print" : value.face == Face::mono ? L"Consolas" :
            value.face == Face::personal ? fromUtf8(value.family) : L"Segoe UI";
     substituted = value.face == Face::personal && !available(body);
     if (substituted) body = L"Segoe UI";
-    paper = contrast ? GetSysColor(COLOR_WINDOW) : dark ? RGB(32,33,31) : RGB(250,248,241);
-    rule = dark ? RGB(61,65,59) : RGB(216,216,204);
-    constexpr COLORREF day[] = {RGB(34,36,31), RGB(22,73,133), RGB(25,88,60), RGB(110,47,95)};
-    constexpr COLORREF nightInk[] = {RGB(242,239,230), RGB(166,212,255), RGB(158,224,184), RGB(247,186,227)};
-    ink = contrast ? GetSysColor(COLOR_WINDOWTEXT) : (dark ? nightInk : day)[static_cast<int>(value.ink)];
+    paper = theme.paper;
+    rule = theme.rule;
+    code = theme.code;
+    highlight = theme.highlight;
+    ink = theme.inks[static_cast<std::size_t>(value.ink)];
+}
+
+void Surface::resolve(const Appearance& value, bool night, bool highContrast) {
+    resolve(value, Theme::resolve(highContrast ? Scheme::contrast : night ? Scheme::dark : Scheme::light,
+                                  ChromeStyle::classic));
+    // Phase 8 kept the night rule colour even in high contrast, where rules are not drawn.
+    dark = night;
+    if (highContrast && night) rule = Theme::resolve(Scheme::dark, ChromeStyle::classic).rule;
 }
 
 void Surface::prepare(HWND editor) const {
@@ -227,7 +226,7 @@ void Surface::project(HWND editor, const EditorDocument& doc, std::size_t first,
             if (contrast) format.dwMask = format.dwEffects = CFM_UNDERLINE;
             else {
                 format.dwMask = CFM_BACKCOLOR;
-                format.crBackColor = dark ? RGB(95,73,14) : RGB(255,225,124);
+                format.crBackColor = highlight;
             }
             break;
         }

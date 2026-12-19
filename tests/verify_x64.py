@@ -24,6 +24,8 @@ def verify_machine(executable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tools", type=Path, default=ROOT / "out" / "DevTools")
+    parser.add_argument("--prefix", default="phase-eight",
+                        help="Build directories are out/<prefix>-<compiler>-<config>, so phases keep their own evidence")
     parser.add_argument("--qualify-editor", action="store_true",
                         help="Measure five-minute idle, typing and activation, and capture native editor proofs on Release")
     args = parser.parse_args()
@@ -47,7 +49,7 @@ def main():
             raise SystemExit(f"Missing {tool} on PATH or under {tools}")
 
     for config in ("Debug", "Release"):
-        build = ROOT / "out" / f"phase-eight-{family}-{config.lower()}"
+        build = ROOT / "out" / f"{args.prefix}-{family}-{config.lower()}"
         evidence = build / "evidence"
         evidence.mkdir(parents=True, exist_ok=True)
         with (evidence / "results.log").open("w", encoding="utf-8") as log:

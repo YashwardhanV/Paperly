@@ -1,4 +1,7 @@
 #include "session.h"
+#include "canvas.h"
+#include "commands.h"
+#include "theme.h"
 #include "export.h"
 #include "surface.h"
 #include "activation.h"
@@ -13,6 +16,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <imm.h>
+#include <oleacc.h>
 #include <richedit.h>
 #include <shellapi.h>
 
@@ -30,43 +34,13 @@ constexpr int hotkeyId = 1;
 constexpr int editorId = 101;
 constexpr UINT titleId = 102;
 constexpr UINT statusId = 103;
-constexpr UINT saveCommand = 200;
-constexpr UINT quickCommand = 201;
-constexpr UINT doneCommand = 202;
-constexpr UINT inboxCommand = 203;
-constexpr UINT retryCommand = 204;
-constexpr UINT copyFileCommand = 205;
-constexpr UINT exitCommand = 206;
-constexpr UINT copyCommand = 207;
-constexpr UINT pasteCommand = 208;
-constexpr UINT cutCommand = 209;
-constexpr UINT hotkeyDefault = 210;
-constexpr UINT hotkeyAlternate = 211;
-constexpr UINT hotkeyOff = 212;
-constexpr UINT undoCommand = 213;
-constexpr UINT redoCommand = 214;
-constexpr UINT historyCommand = 215;
-constexpr UINT trashCommand = 216;
-constexpr UINT trashListCommand = 217;
-constexpr UINT emptyTrashCommand = 218;
-constexpr UINT backupCommand = 219;
-constexpr UINT restoreLibraryCommand = 220;
-constexpr UINT recoverCommand = 222;
-constexpr UINT findCommand = 223;
-constexpr UINT nextCommand = 224;
-constexpr UINT previousCommand = 225;
-constexpr UINT systemTheme = 226, lightTheme = 227, darkTheme = 228;
-constexpr UINT readingFont = 229, writingFont = 230, codeFont = 231;
-constexpr UINT ruledPaper = 232, wordWrap = 233;
-constexpr UINT personalFont = 234, cursiveTitle = 235, defaultsCommand = 236, inheritCommand = 237;
-constexpr UINT zoomIn = 238, zoomOut = 239, zoomReset = 240, focusCommand = 241, leaveCommand = 242;
-constexpr UINT pasteCode = 243, sourceCommand = 244, moreCommand = 245;
-constexpr UINT roleBase = 250, alignBase = 260, nestCommand = 264, unnestCommand = 265;
-constexpr UINT inkBase = 270, italicCommand = 280, boldCommand = 281, highlightCommand = 282;
 constexpr std::size_t bulkText = 64 * 1024;
-constexpr UINT motionBase = 290;
 constexpr UINT motionTest = WM_APP + 15;
-constexpr UINT exportCommand = 221;
+// Test profiles only: a strip that paints chrome through Canvas, for the U0 renderer measurements.
+// probeMessage with wParam 0 creates it; wParam n draws n frames.
+constexpr UINT probeMessage = WM_APP + 20;
+constexpr UINT probeId = 104;
+constexpr wchar_t probeClass[] = L"Paperly.CanvasProbe";
 constexpr wchar_t recoveredCopyStatus[] = L"Copy saved. Inbox still needs attention.";
 
 using Clock = std::chrono::steady_clock;
@@ -141,6 +115,8 @@ public:
         }
         if (focus_ && bar_) DestroyMenu(bar_);
         if (brush_) DeleteObject(brush_);
+        if (probeCanvas_) probeCanvas_->release();
+        shutdownRenderers();
         if (richEdit_) FreeLibrary(richEdit_);
     }
 
@@ -158,7 +134,13 @@ public:
         frame.lpszClassName = frameClass;
         if (!RegisterClassExW(&frame)) throw std::runtime_error("Could not register the Paperly window");
         preferences_ = dataDirectory(profile_) / "writing.ini";
-        theme_ = std::clamp<UINT>(preference(L"theme", systemTheme), systemTheme, darkTheme);
+        themeChoice_ = std::clamp<UINT>(preference(L"theme", systemTheme), systemTheme, darkTheme);
+        chrome_ = chromeStyle();
+        if (!profile_.empty()) {
+            Renderer renderer{};
+            if (parseRenderer(environment(L"PAPERLY_RENDERER"), renderer)) preferRenderer(renderer);
+            probeWanted_ = environment(L"PAPERLY_CANVAS_PROBE") == L"1";
+        }
         surface_.zoom = std::clamp(preference(L"zoom", 100), 50, 300);
         motionMode_ = static_cast<MotionMode>(std::clamp(preference(L"motion", 0), 0, 3));
         initialQuick_ = quick_;
@@ -181,29 +163,7 @@ public:
         } else {
             load(0);
         }
-        ACCEL keys[]{
-            {FVIRTKEY | FCONTROL, 'S', saveCommand}, {FVIRTKEY | FCONTROL, 'N', quickCommand},
-            {FVIRTKEY | FCONTROL | FSHIFT, 'F', searchLibrary},
-            {FVIRTKEY | FCONTROL | FSHIFT, 'E', exportCommand},
-            {FVIRTKEY | FCONTROL | FSHIFT, 'N', newPage},
-            {FVIRTKEY | FCONTROL | FSHIFT, 'B', ribbon},
-            {FVIRTKEY | FCONTROL | FSHIFT, 'Q', question},
-            {FVIRTKEY | FCONTROL, 'O', inboxCommand}, {FVIRTKEY | FCONTROL, VK_RETURN, doneCommand},
-            {FVIRTKEY | FCONTROL, 'C', copyCommand}, {FVIRTKEY | FCONTROL, 'X', cutCommand},
-            {FVIRTKEY | FCONTROL, 'V', pasteCommand}, {FVIRTKEY | FSHIFT, VK_INSERT, pasteCommand},
-            {FVIRTKEY | FCONTROL, VK_INSERT, copyCommand}, {FVIRTKEY | FSHIFT, VK_DELETE, cutCommand},
-            {FVIRTKEY | FCONTROL, 'F', findCommand}, {FVIRTKEY, VK_F3, nextCommand},
-            {FVIRTKEY | FSHIFT, VK_F3, previousCommand},
-            {FVIRTKEY | FCONTROL | FSHIFT, 'V', pasteCode},
-            {FVIRTKEY | FCONTROL, 'B', boldCommand}, {FVIRTKEY | FCONTROL, 'I', italicCommand},
-            {FVIRTKEY | FCONTROL, VK_OEM_PLUS, zoomIn}, {FVIRTKEY | FCONTROL | FSHIFT, VK_OEM_PLUS, zoomIn},
-            {FVIRTKEY | FCONTROL, VK_OEM_MINUS, zoomOut}, {FVIRTKEY | FCONTROL, '0', zoomReset},
-            {FVIRTKEY | FCONTROL, VK_ADD, zoomIn}, {FVIRTKEY | FCONTROL, VK_SUBTRACT, zoomOut},
-            {FVIRTKEY, VK_F11, focusCommand}, {FVIRTKEY, VK_F6, leaveCommand},
-            {FVIRTKEY | FSHIFT, VK_F6, leaveCommand},
-            {FVIRTKEY | FCONTROL, 'Z' , undoCommand}, {FVIRTKEY | FCONTROL, 'Y', redoCommand},
-        };
-        const auto accelerators = CreateAcceleratorTableW(keys, static_cast<int>(std::size(keys)));
+        const auto accelerators = createAccelerators();
         MSG message{};
         for (;;) {
             if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -512,6 +472,10 @@ private:
         case WM_HOTKEY: activate(Launch::quick); return 0;
         case activationMessage: activate(static_cast<Launch>(wParam)); return 0;
         case storageMessage: complete(worker_->receive()); return 0;
+        case probeMessage:
+            if (!wParam) createProbe();
+            else if (probe_) for (WPARAM i = 0; i < wParam && i < 1000; ++i) repaintProbe();
+            return 0;
         }
         return DefWindowProcW(window_, message, wParam, lParam);
     }
@@ -524,114 +488,17 @@ private:
     }
 
     void createControls() {
-        const auto menu = bar_ = CreateMenu();
-        const auto file = CreatePopupMenu();
-        hotkeys_ = CreatePopupMenu();
-        AppendMenuW(hotkeys_, MF_STRING, hotkeyDefault, L"Ctrl+Alt+N");
-        AppendMenuW(hotkeys_, MF_STRING, hotkeyAlternate, L"Ctrl+Alt+Shift+N");
-        AppendMenuW(hotkeys_, MF_STRING, hotkeyOff, L"Off");
-        AppendMenuW(file, MF_STRING, quickCommand, L"&Quick Note\tCtrl+N");
-        AppendMenuW(file, MF_STRING, inboxCommand, L"&Library\tCtrl+O");
-        AppendMenuW(file, MF_STRING, saveCommand, L"&Save\tCtrl+S");
-        AppendMenuW(file, MF_STRING, copyFileCommand, L"Save &Copy...");
-        AppendMenuW(file, MF_STRING | MF_GRAYED, recoverCommand, L"Recover as &New Note");
-        AppendMenuW(file, MF_STRING, exportCommand, L"&Export...\tCtrl+Shift+E");
-        AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(file, MF_STRING, backupCommand, L"&Back Up Library...");
-        AppendMenuW(file, MF_STRING, restoreLibraryCommand, L"&Restore Library...");
-        AppendMenuW(file, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(file, MF_POPUP, reinterpret_cast<UINT_PTR>(hotkeys_), L"Quick Note s&hortcut");
-        AppendMenuW(file, MF_STRING, exitCommand, L"E&xit");
-        const auto edit = CreatePopupMenu();
-        AppendMenuW(edit, MF_STRING, undoCommand, L"&Undo\tCtrl+Z");
-        AppendMenuW(edit, MF_STRING, redoCommand, L"&Redo\tCtrl+Y");
-        AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(edit, MF_STRING, cutCommand, L"Cu&t\tCtrl+X");
-        AppendMenuW(edit, MF_STRING, copyCommand, L"&Copy\tCtrl+C");
-        AppendMenuW(edit, MF_STRING, pasteCommand, L"&Paste as text\tCtrl+V");
-        AppendMenuW(edit, MF_STRING, pasteCode, L"Paste as &code\tCtrl+Shift+V");
-        AppendMenuW(edit, MF_STRING, sourceCommand, L"Note &source...");
-        AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(edit, MF_STRING, findCommand, L"&Find...\tCtrl+F");
-        AppendMenuW(edit, MF_STRING, nextCommand, L"Find &Next\tF3");
-        AppendMenuW(edit, MF_STRING, previousCommand, L"Find &Previous\tShift+F3");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file), L"&File");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), L"&Edit");
-        const auto library = libraryMenu_ = CreatePopupMenu();
-        organizeMenu_ = CreatePopupMenu();
-        AppendMenuW(organizeMenu_, MF_STRING, searchLibrary, L"&Search all notebooks\tCtrl+Shift+F");
-        AppendMenuW(organizeMenu_, MF_STRING, toggleSidebar, L"Show or hide &sidebar");
-        AppendMenuW(organizeMenu_, MF_STRING, newPage, L"&New note in selected notebook\tCtrl+Shift+N");
-        AppendMenuW(organizeMenu_, MF_STRING, renamePage, L"Rename current &note...");
-        AppendMenuW(organizeMenu_, MF_STRING, movePage, L"&Move current note...");
-        AppendMenuW(organizeMenu_, MF_STRING, pageUp, L"Move current note &up");
-        AppendMenuW(organizeMenu_, MF_STRING, pageDown, L"Move current note &down");
-        AppendMenuW(organizeMenu_, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(organizeMenu_, MF_STRING, createBook, L"&Create notebook...");
-        AppendMenuW(organizeMenu_, MF_STRING, renameBook, L"&Rename selected notebook...");
-        AppendMenuW(organizeMenu_, MF_STRING, bookUp, L"Move notebook up");
-        AppendMenuW(organizeMenu_, MF_STRING, bookDown, L"Move notebook down");
-        AppendMenuW(organizeMenu_, MF_STRING, removeBook, L"Remo&ve selected notebook...");
-        studyMenu_ = CreatePopupMenu();
-        AppendMenuW(studyMenu_, MF_STRING, outline, L"Heading &outline");
-        AppendMenuW(studyMenu_, MF_STRING, ribbon, L"Add &ribbon...\tCtrl+Shift+B");
-        AppendMenuW(studyMenu_, MF_STRING, question, L"Add &question...\tCtrl+Shift+Q");
-        AppendMenuW(studyMenu_, MF_STRING, studyPanel, L"Show &ribbons and questions");
-        AppendMenuW(studyMenu_, MF_STRING, revisionMode, L"Re&vision mode...");
-        AppendMenuW(library, MF_STRING, historyCommand, L"&Version History...");
-        AppendMenuW(library, MF_STRING, trashCommand, L"&Move Note to Trash...");
-        AppendMenuW(library, MF_STRING, trashListCommand, L"&Trash...");
-        AppendMenuW(library, MF_STRING, emptyTrashCommand, L"&Empty Trash...");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(library), L"&Library");
-        viewMenu_ = CreatePopupMenu();
-        AppendMenuW(viewMenu_, MF_STRING, systemTheme, L"Follow &system");
-        AppendMenuW(viewMenu_, MF_STRING, lightTheme, L"&Light");
-        AppendMenuW(viewMenu_, MF_STRING, darkTheme, L"&Dark");
-        AppendMenuW(viewMenu_, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(viewMenu_, MF_STRING, readingFont, L"Reading (&Segoe UI)");
-        AppendMenuW(viewMenu_, MF_STRING, writingFont, L"&Handwriting (Segoe Print)");
-        AppendMenuW(viewMenu_, MF_STRING, codeFont, L"&Monospace (Consolas)");
-        AppendMenuW(viewMenu_, MF_STRING, personalFont, L"&Personal font...");
-        AppendMenuW(viewMenu_, MF_STRING, cursiveTitle, L"&Cursive titles");
-        AppendMenuW(viewMenu_, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(viewMenu_, MF_STRING, ruledPaper, L"&Ruled paper");
-        AppendMenuW(viewMenu_, MF_STRING | MF_CHECKED, wordWrap, L"&Word wrap");
-        CheckMenuRadioItem(viewMenu_, systemTheme, darkTheme, theme_, MF_BYCOMMAND);
-        AppendMenuW(viewMenu_, MF_STRING, inheritCommand, L"Use &notebook defaults");
-        AppendMenuW(viewMenu_, MF_STRING, defaultsCommand, L"Make this the notebook de&fault");
-        AppendMenuW(viewMenu_, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(viewMenu_, MF_STRING, zoomIn, L"Zoom &in\tCtrl++");
-        AppendMenuW(viewMenu_, MF_STRING, zoomOut, L"Zoom &out\tCtrl+-");
-        AppendMenuW(viewMenu_, MF_STRING, zoomReset, L"Reset &zoom\tCtrl+0");
-        AppendMenuW(viewMenu_, MF_STRING, focusCommand, L"Focus &mode\tF11");
-        AppendMenuW(viewMenu_, MF_STRING, leaveCommand, L"Leave &editor\tF6");
-        motionMenu_ = CreatePopupMenu();
-        AppendMenuW(motionMenu_, MF_STRING, motionBase, L"Follow &Windows");
-        AppendMenuW(motionMenu_, MF_STRING, motionBase + 1, L"&Full");
-        AppendMenuW(motionMenu_, MF_STRING, motionBase + 2, L"&Reduced");
-        AppendMenuW(motionMenu_, MF_STRING, motionBase + 3, L"&Off");
-        AppendMenuW(viewMenu_, MF_POPUP, reinterpret_cast<UINT_PTR>(motionMenu_), L"Mo&tion");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(viewMenu_), L"&View");
-        formatMenu_ = CreatePopupMenu();
-        UINT command = roleBase;
-        for (auto role : {L"&Paragraph", L"&Title / Heading 1", L"Heading &2", L"Heading &3", L"&List item", L"&Quote", L"&Code"})
-            AppendMenuW(formatMenu_, MF_STRING, command++, role);
-        AppendMenuW(formatMenu_, MF_STRING, nestCommand, L"Increase list &depth");
-        AppendMenuW(formatMenu_, MF_STRING, unnestCommand, L"Decrease list d&epth");
-        AppendMenuW(formatMenu_, MF_SEPARATOR, 0, nullptr);
-        command = alignBase;
-        for (auto align : {L"Align left", L"Center", L"Align right", L"Justify"})
-            AppendMenuW(formatMenu_, MF_STRING, command++, align);
-        AppendMenuW(formatMenu_, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(formatMenu_, MF_STRING, boldCommand, L"&Bold\tCtrl+B");
-        AppendMenuW(formatMenu_, MF_STRING, italicCommand, L"&Italic\tCtrl+I");
-        AppendMenuW(formatMenu_, MF_STRING, highlightCommand, L"&Highlight");
-        const auto inks = CreatePopupMenu();
-        command = inkBase;
-        for (auto ink : {L"&Automatic", L"&Blue", L"&Green", L"&Plum"}) AppendMenuW(inks, MF_STRING, command++, ink);
-        AppendMenuW(formatMenu_, MF_POPUP, reinterpret_cast<UINT_PTR>(inks), L"Note i&nk");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(formatMenu_), L"F&ormat");
-        SetMenu(window_, menu);
+        const auto menus = buildClassicMenus();
+        bar_ = menus.bar;
+        hotkeys_ = menus.hotkey;
+        libraryMenu_ = menus.library;
+        organizeMenu_ = menus.organize;
+        studyMenu_ = menus.study;
+        viewMenu_ = menus.view;
+        motionMenu_ = menus.motion;
+        formatMenu_ = menus.format;
+        CheckMenuRadioItem(viewMenu_, systemTheme, darkTheme, themeChoice_, MF_BYCOMMAND);
+        SetMenu(window_, bar_);
 
         title_ = control(L"STATIC", L"Inbox", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, titleId);
         status_ = control(L"STATIC", L"", SS_LEFT, statusId);
@@ -699,7 +566,7 @@ private:
         const auto write = [&](const wchar_t* group, const wchar_t* key, int value) {
             WritePrivateProfileStringW(group, key, std::to_wstring(value).c_str(), preferences_.c_str());
         };
-        write(L"Editor", L"theme", theme_);
+        write(L"Editor", L"theme", themeChoice_);
         write(L"Editor", L"motion", static_cast<int>(motionMode_));
         write(L"Editor", L"zoom", surface_.zoom);
         WINDOWPLACEMENT placement{};
@@ -738,25 +605,36 @@ private:
     }
 
     void palette(bool apply = true) {
-        HIGHCONTRASTW contrast{sizeof(contrast), 0, nullptr};
-        SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
-        const bool highContrast = (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-        DWORD light = 1;
-        DWORD size = sizeof(light);
-        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-        const BOOL dark = !highContrast && (theme_ == darkTheme || (theme_ == systemTheme && light == 0));
-        surface_.resolve(appearance_.value_or(defaults_), dark, highContrast);
-        const auto chrome = highContrast ? GetSysColor(COLOR_BTNFACE) : dark ? RGB(25, 26, 24) : RGB(240, 238, 231);
+        theme_ = Theme::resolve(detectScheme(static_cast<ThemeChoice>(themeChoice_ - systemTheme)), chrome_);
+        surface_.resolve(appearance_.value_or(defaults_), theme_);
         ink_ = surface_.ink;
-        secondaryInk_ = highContrast ? GetSysColor(COLOR_BTNTEXT) : dark ? RGB(192, 193, 184) : RGB(80, 84, 75);
+        secondaryInk_ = theme_.chromeSecondary;
         if (brush_) DeleteObject(brush_);
-        brush_ = CreateSolidBrush(chrome);
+        brush_ = CreateSolidBrush(theme_.chrome);
+        const BOOL dark = theme_.dark();
         DwmSetWindowAttribute(window_, 20, &dark, sizeof(dark));
         SendMessageW(editor_, EM_SETBKGNDCOLOR, 0, surface_.paper);
         if (apply) project();
         updateMenus();
         InvalidateRect(window_, nullptr, TRUE);
+        if (probe_) InvalidateRect(probe_, nullptr, FALSE);
+    }
+
+    ChromeStyle chromeStyle() const {
+        wchar_t value[16]{};
+        GetPrivateProfileStringW(L"Editor", L"chrome", L"classic", value, static_cast<DWORD>(std::size(value)),
+                                 preferences_.c_str());
+        return std::wstring_view(value) == L"new" ? ChromeStyle::modern : ChromeStyle::classic;
+    }
+
+    CommandState commandState() const {
+        CommandState state{quick_, conflict_};
+        if (editor_ && !document_.styles().empty()) {
+            const auto style = currentStyle();
+            state.canNest = style.role == Role::list && style.depth < 6;
+            state.canUnnest = style.depth != 0;
+        }
+        return state;
     }
 
     BlockStyle currentStyle() const {
@@ -769,7 +647,7 @@ private:
         const auto check = [](HMENU menu, UINT id, bool checked) {
             CheckMenuItem(menu, id, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
         };
-        CheckMenuRadioItem(viewMenu_, systemTheme, darkTheme, theme_, MF_BYCOMMAND);
+        CheckMenuRadioItem(viewMenu_, systemTheme, darkTheme, themeChoice_, MF_BYCOMMAND);
         CheckMenuRadioItem(motionMenu_, motionBase, motionBase + 3, motionBase + static_cast<UINT>(motionMode_), MF_BYCOMMAND);
         constexpr UINT faceCommands[]{readingFont, writingFont, codeFont, personalFont};
         CheckMenuRadioItem(viewMenu_, readingFont, personalFont, faceCommands[static_cast<UINT>(value.face)], MF_BYCOMMAND);
@@ -793,8 +671,7 @@ private:
             check(formatMenu_, italicCommand + i, range.start == range.end ? (inlineMask_ & (1u << i)) != 0 :
                   document_.marked(range, static_cast<SpanKind>(i)));
         }
-        EnableMenuItem(formatMenu_, nestCommand, MF_BYCOMMAND | (style.role == Role::list && style.depth < 6 ? MF_ENABLED : MF_GRAYED));
-        EnableMenuItem(formatMenu_, unnestCommand, MF_BYCOMMAND | (style.depth ? MF_ENABLED : MF_GRAYED));
+        enableCommands(formatMenu_, commandState());
     }
 
     void toggleFocus() {
@@ -870,6 +747,7 @@ private:
         MoveWindow(status_, margin, footer, std::max(0, right - margin - errorSpace), dip(42), TRUE);
         MoveWindow(retry_, right - dip(166), height - dip(40), dip(68), buttonHeight, TRUE);
         MoveWindow(copyFile_, right - dip(90), height - dip(40), dip(90), buttonHeight, TRUE);
+        if (probe_) SetWindowPos(probe_, HWND_TOP, 0, std::max(0, height - dip(124)), dip(360), dip(124), SWP_NOACTIVATE);
     }
 
     void status(const wchar_t* value) const {
@@ -878,13 +756,15 @@ private:
         GetWindowTextW(status_, current, 256);
         if (wcscmp(current, value) == 0) return;
         SetWindowTextW(status_, value);
-        NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, status_, OBJID_CLIENT, CHILDID_SELF);
+        if (chrome_ == ChromeStyle::modern) announce(status_, value, errorButtons_ ? Urgency::important : Urgency::polite);
+        else NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, status_, OBJID_CLIENT, CHILDID_SELF);
     }
 
     void errorActions(bool show) {
         errorButtons_ = show;
         if (!show) conflict_ = false;
-        EnableMenuItem(bar_, recoverCommand, MF_BYCOMMAND | (conflict_ ? MF_ENABLED : MF_GRAYED));
+        EnableMenuItem(bar_, recoverCommand, MF_BYCOMMAND |
+                       (lookupCommand(recoverCommand)->enabled(commandState()) ? MF_ENABLED : MF_GRAYED));
         ShowWindow(retry_, show ? SW_SHOW : SW_HIDE);
         ShowWindow(copyFile_, show ? SW_SHOW : SW_HIDE);
         layout();
@@ -899,6 +779,87 @@ private:
         enableEditing(true);
         SetFocus(editor_);
         trace_.mark(capture ? "EditorCanAcceptInput" : "RestoredNoteEditable");
+        // Chrome drawn through Canvas starts only after the editor takes input.
+        if (probeWanted_ && !std::exchange(probePosted_, true)) PostMessageW(window_, probeMessage, 0, 0);
+    }
+
+    static LRESULT CALLBACK probeProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+        auto* self = reinterpret_cast<App*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (message == WM_ERASEBKGND) return 1;
+        if (message == WM_NCHITTEST) return HTTRANSPARENT;
+        if (message == WM_PAINT && self) {
+            PAINTSTRUCT paint{};
+            const auto dc = BeginPaint(window, &paint);
+            self->paintProbe(dc);
+            EndPaint(window, &paint);
+            return 0;
+        }
+        return DefWindowProcW(window, message, wParam, lParam);
+    }
+
+    void createProbe() {
+        if (probe_) return;
+        WNDCLASSEXW kind{};
+        kind.cbSize = sizeof(kind);
+        kind.lpfnWndProc = probeProc;
+        kind.hInstance = instance_;
+        kind.lpszClassName = probeClass;
+        RegisterClassExW(&kind);
+        probe_ = CreateWindowExW(0, probeClass, L"", WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 0, 0, window_,
+                                 reinterpret_cast<HMENU>(static_cast<UINT_PTR>(probeId)), instance_, nullptr);
+        if (!probe_) return;
+        SetWindowLongPtrW(probe_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        describeControl(probe_, L"Canvas probe", ROLE_SYSTEM_GRAPHIC, STATE_SYSTEM_READONLY);
+        probeCanvas_ = std::make_unique<Canvas>();
+        probeCanvas_->attach(probe_);
+        trace_.mark("ProbeCreated");
+        layout();
+        ShowWindow(probe_, SW_SHOWNA);
+        repaintProbe();
+    }
+
+    // Draws a full frame now. WM_PAINT never arrives on a desktop with no visible region,
+    // so forced frames paint through GetDC: every renderer still does all of its drawing.
+    void repaintProbe() {
+        if (const auto dc = GetDC(probe_)) {
+            paintProbe(dc);
+            ReleaseDC(probe_, dc);
+        }
+    }
+
+    void paintProbe(HDC dc) {
+        const auto started = Clock::now();
+        const auto dpi = GetDpiForWindow(probe_);
+        const auto d = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi), 96); };
+        const auto& t = theme_;
+        probeCanvas_->paint(probe_, dc, t[Token::mica], [&](Canvas& c) {
+            const RECT search{d(8), d(8), d(232), d(42)};
+            c.fillRound(search, static_cast<float>(d(8)), t[Token::surface]);
+            c.icon(Icon::search, d(18), d(17), d(16), t[Token::inkSecondary]);
+            c.text(L"Search notes and commands", {d(42), d(8), d(224), d(42)}, font_, t[Token::inkSecondary],
+                   DT_SINGLELINE | DT_VCENTER);
+            c.focusRing(search, static_cast<float>(d(8)), t[Token::accent], dpi);
+            const RECT button{d(240), d(7), d(352), d(43)};
+            c.fillRound(button, static_cast<float>(d(6)), t[Token::accent]);
+            c.icon(Icon::plus, d(252), d(17), d(16), t[Token::onAccent]);
+            c.text(L"New note", {d(274), d(7), d(348), d(43)}, font_, t[Token::onAccent], DT_SINGLELINE | DT_VCENTER);
+            int x = d(10), y = d(52);
+            for (std::size_t i = 0; i < iconCount; ++i) {
+                c.icon(static_cast<Icon>(i), x, y, d(i % 2 ? 16 : 20), t[Token::ink]);
+                x += d(22);
+                if (x + d(20) > d(352)) {
+                    x = d(10);
+                    y += d(22);
+                }
+            }
+            c.strokeRound({d(2), d(48), d(358), d(122)}, static_cast<float>(d(12)), t[Token::rule], 1.f);
+        });
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
+        char name[64]{};
+        std::snprintf(name, sizeof(name), "CanvasFrame.%ls.%lld", rendererName(probeCanvas_->renderer()),
+                      static_cast<long long>(elapsed));
+        trace_.mark(name);
+        if (!std::exchange(probePainted_, true)) trace_.mark("ProbePainted");
     }
 
     void setMode() {
@@ -1110,7 +1071,7 @@ private:
         case systemTheme:
         case lightTheme:
         case darkTheme:
-            theme_ = id;
+            themeChoice_ = id;
             palette();
             break;
         case wordWrap: {
@@ -2418,7 +2379,12 @@ private:
     std::optional<Appearance> appearance_;
     std::string source_;
     std::filesystem::path preferences_;
-    UINT theme_{systemTheme}, inlineMask_{};
+    UINT themeChoice_{systemTheme}, inlineMask_{};
+    Theme theme_;
+    ChromeStyle chrome_{ChromeStyle::classic};
+    HWND probe_{};
+    std::unique_ptr<Canvas> probeCanvas_;
+    bool probeWanted_{}, probePosted_{}, probePainted_{};
     bool pendingStyle_{}, fresh_{}, wrapped_{true}, focus_{}, initialQuick_{}, typingPaint_{};
     std::optional<bool> wrapOverride_;
     bool conflict_{};

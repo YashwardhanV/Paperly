@@ -1,6 +1,8 @@
 #pragma once
 
 #include "editor_document.h"
+#include "theme.h"
+#include "uia.h"
 
 #include <windows.h>
 
@@ -10,8 +12,10 @@ struct Surface {
     std::wstring body = L"Segoe UI";
     bool dark{}, contrast{}, substituted{};
     int zoom{100};
-    COLORREF ink{}, paper{}, rule{};
+    COLORREF ink{}, paper{}, rule{}, code{}, highlight{};
 
+    void resolve(const Appearance& value, const Theme& theme);
+    // Classic colours for a light, dark or high-contrast page.
     void resolve(const Appearance& value, bool night, bool highContrast);
     void prepare(HWND editor) const;
     void project(HWND editor, const EditorDocument& document, std::size_t first, std::size_t last, bool fresh) const;
@@ -22,5 +26,4 @@ int topAnchor(HWND editor);
 void restoreAnchor(HWND editor, int anchor);
 bool pickFont(HWND owner, std::wstring& family);
 bool editSource(HWND owner, std::wstring& value);
-void nameControl(HWND control, const wchar_t* name);
 }

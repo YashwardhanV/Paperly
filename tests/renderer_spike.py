@@ -10,6 +10,10 @@ desktop. For each variant it records:
   * probe frame times from the app's own trace
 
 Synthetic data only. Writes JSON and a Markdown table to the output directory.
+
+The ADR (docs/adr/0001-chrome-renderer.md) also measured Direct2D hardware and
+software targets. Those backends were removed after the decision; commit 108d91c
+still has them and runs with --renderers gdi,gdiplus,d2d,d2d-software.
 """
 
 import argparse
@@ -177,7 +181,7 @@ def main():
     parser.add_argument("--activations", type=int, default=3, help="Quick Note activations per launch")
     parser.add_argument("--frames", type=int, default=50, help="Forced probe repaints per launch")
     parser.add_argument("--idle-seconds", type=float, default=30, help="Idle before the memory sample")
-    parser.add_argument("--renderers", default="gdi,gdiplus,d2d,d2d-software")
+    parser.add_argument("--renderers", default="gdi,gdiplus")
     args = parser.parse_args()
     exe = args.executable.resolve()
     variants = [Variant("phase-8 (shipped)", args.baseline.resolve()), Variant("u0 classic", exe)]

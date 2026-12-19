@@ -1,9 +1,9 @@
 #pragma once
 // Anti-aliased chrome drawing on one cached back buffer per control.
-// U0 measures the renderers against the §06 memory gate; the decision record is
-// docs/adr/0001-chrome-renderer.md. Plain GDI stays as the fallback for remote
-// sessions and render failures (§03). Renderers start lazily on the first frame,
-// after the editor already accepts input.
+// GDI+ draws shapes and icons; text goes through DrawText so it matches the rest
+// of the app. docs/adr/0001-chrome-renderer.md records why. Plain GDI stays as the
+// fallback for remote sessions and render failures (§03). GDI+ loads lazily on
+// the first frame, after the editor already accepts input.
 
 #include "icons.h"
 
@@ -14,9 +14,9 @@
 #include <string_view>
 
 namespace paperly {
-enum class Renderer : unsigned char { gdi, gdiplus, direct2d, direct2dSoftware };
+enum class Renderer : unsigned char { gdi, gdiplus };
 const wchar_t* rendererName(Renderer renderer);
-// Accepts gdi, gdiplus, d2d and d2d-software.
+// Accepts gdi and gdiplus.
 bool parseRenderer(std::wstring_view name, Renderer& renderer);
 
 // Process-wide renderer choice, UI thread only.
@@ -26,8 +26,7 @@ void preferRenderer(Renderer renderer);
 Renderer activeRenderer();
 // Test hook: behave as if the preferred renderer failed to draw.
 void simulateRenderFailure();
-// Releases renderer devices and unloads their modules. A canvas used later
-// drops its stale device objects and starts again.
+// Unloads GDI+. A canvas used later drops its stale objects and starts again.
 void shutdownRenderers();
 // True when the icon's path parses and stays inside the 24-unit grid.
 bool validIcon(Icon icon);
@@ -54,7 +53,7 @@ public:
     // renderer failed; the next frame then uses GDI.
     bool end(HDC target, POINT origin = {0, 0});
 
-    // Frees the back buffer and device resources, for a hidden control.
+    // Frees the back buffer and GDI+ objects, for a hidden control.
     void release();
     Renderer renderer() const { return used_; }
     std::size_t bufferBytes() const;

@@ -1,12 +1,9 @@
 #include "canvas.h"
 
 #include <commctrl.h>
-#include <d2d1.h>
-#include <dwrite.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -21,12 +18,6 @@ constexpr float iconStroke = 1.75f;  // In 24-unit icon space.
 template<class T>
 T procedure(HMODULE module, const char* name) {
     return reinterpret_cast<T>(reinterpret_cast<void (*)()>(GetProcAddress(module, name)));
-}
-
-template<class T>
-void drop(T*& object) {
-    if (object) object->Release();
-    object = nullptr;
 }
 
 // ---- Icon paths -------------------------------------------------------------
@@ -186,102 +177,6 @@ DWORD argb(COLORREF color) {
            GetBValue(color);
 }
 
-// ---- Direct2D and DirectWrite, loaded on first use --------------------------------
-
-struct Direct2D {
-    HMODULE d2d{}, dwrite{};
-    ID2D1Factory* factory{};
-    IDWriteFactory* write{};
-    IDWriteGdiInterop* interop{};
-    ID2D1StrokeStyle* round{};
-    struct Format {
-        LOGFONTW font;
-        IDWriteTextFormat* format;
-        IDWriteInlineObject* ellipsis;
-    };
-    std::vector<Format> formats;
-
-    bool load() {
-        d2d = LoadLibraryExW(L"d2d1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        dwrite = LoadLibraryExW(L"dwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (d2d && dwrite) {
-            using CreateFactory = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
-            using CreateWrite = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
-            const auto create = procedure<CreateFactory>(d2d, "D2D1CreateFactory");
-            const auto createWrite = procedure<CreateWrite>(dwrite, "DWriteCreateFactory");
-            D2D1_STROKE_STYLE_PROPERTIES stroke{D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                                D2D1_LINE_JOIN_ROUND, 10.f, D2D1_DASH_STYLE_SOLID, 0.f};
-            if (create && createWrite &&
-                SUCCEEDED(create(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
-                                 reinterpret_cast<void**>(&factory))) &&
-                SUCCEEDED(createWrite(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                      reinterpret_cast<IUnknown**>(&write))) &&
-                SUCCEEDED(write->GetGdiInterop(&interop)) &&
-                SUCCEEDED(factory->CreateStrokeStyle(&stroke, nullptr, 0, &round))) return true;
-        }
-        unload();
-        return false;
-    }
-
-    void unload() {
-        for (auto& f : formats) {
-            drop(f.ellipsis);
-            drop(f.format);
-        }
-        formats.clear();
-        drop(round);
-        drop(interop);
-        drop(write);
-        drop(factory);
-        if (dwrite) FreeLibrary(dwrite);
-        if (d2d) FreeLibrary(d2d);
-        d2d = dwrite = nullptr;
-    }
-
-    const Format* format(HFONT font) {
-        LOGFONTW logical{};
-        if (!GetObjectW(font ? font : GetStockObject(DEFAULT_GUI_FONT), sizeof(logical), &logical)) return nullptr;
-        for (const auto& f : formats)
-            if (!std::memcmp(&f.font, &logical, sizeof(logical))) return &f;
-        IDWriteFont* face{};
-        IDWriteFontFamily* family{};
-        IDWriteLocalizedStrings* names{};
-        Format made{logical, nullptr, nullptr};
-        if (SUCCEEDED(interop->CreateFontFromLOGFONT(&logical, &face)) && SUCCEEDED(face->GetFontFamily(&family)) &&
-            SUCCEEDED(family->GetFamilyNames(&names))) {
-            UINT32 index{}, length{};
-            BOOL exists{};
-            if (FAILED(names->FindLocaleName(L"en-us", &index, &exists)) || !exists) index = 0;
-            if (SUCCEEDED(names->GetStringLength(index, &length))) {
-                std::wstring name(length + 1, L'\0');
-                if (SUCCEEDED(names->GetString(index, name.data(), length + 1))) {
-                    name.resize(length);
-                    const float size = logical.lfHeight < 0 ? static_cast<float>(-logical.lfHeight)
-                                       : logical.lfHeight ? logical.lfHeight * 0.8f : 12.f;
-                    if (SUCCEEDED(write->CreateTextFormat(name.c_str(), nullptr, face->GetWeight(), face->GetStyle(),
-                                                          face->GetStretch(), size, L"", &made.format)))
-                        write->CreateEllipsisTrimmingSign(made.format, &made.ellipsis);
-                }
-            }
-        }
-        drop(names);
-        drop(family);
-        drop(face);
-        if (!made.format) return nullptr;
-        if (formats.size() >= 8) {
-            drop(formats.front().ellipsis);
-            drop(formats.front().format);
-            formats.erase(formats.begin());
-        }
-        formats.push_back(made);
-        return &formats.back();
-    }
-};
-
-D2D1_COLOR_F color(COLORREF value) {
-    return {GetRValue(value) / 255.f, GetGValue(value) / 255.f, GetBValue(value) / 255.f, 1.f};
-}
-
 // ---- Process-wide renderer state ---------------------------------------------------
 
 struct Devices {
@@ -289,27 +184,15 @@ struct Devices {
     bool failed{}, simulate{};
     unsigned epoch{1};
     GdiPlus gdiplus;
-    Direct2D direct2d;
-    bool gdiplusTried{}, direct2dTried{};
+    bool gdiplusTried{};
 
     bool ready(Renderer renderer) {
-        switch (renderer) {
-        case Renderer::gdi: return true;
-        case Renderer::gdiplus:
-            if (!gdiplusTried) {
-                gdiplusTried = true;
-                gdiplus.load();
-            }
-            return gdiplus.module != nullptr;
-        case Renderer::direct2d:
-        case Renderer::direct2dSoftware:
-            if (!direct2dTried) {
-                direct2dTried = true;
-                direct2d.load();
-            }
-            return direct2d.factory != nullptr;
+        if (renderer == Renderer::gdi) return true;
+        if (!gdiplusTried) {
+            gdiplusTried = true;
+            gdiplus.load();
         }
-        return false;
+        return gdiplus.module != nullptr;
     }
 };
 
@@ -320,19 +203,15 @@ Devices& devices() {
 }
 }
 
-// ---- Per-canvas device objects ------------------------------------------------------
+// ---- Per-canvas GDI+ objects ------------------------------------------------------
 
 struct Canvas::Backend {
     unsigned epoch{};
-    // GDI+
     void* graphics{};
     void* fill{};
     void* pen{};
     void* path{};
-    // Direct2D
-    ID2D1DCRenderTarget* target{};
-    Renderer targetKind{};
-    ID2D1SolidColorBrush* brush{};
+    bool broken{};  // A draw call failed this frame.
 
     bool current() const { return epoch == devices().epoch; }
 
@@ -351,8 +230,7 @@ struct Canvas::Backend {
             if (fill) g.deleteBrush(fill);
         }
         graphics = path = pen = fill = nullptr;
-        drop(brush);
-        drop(target);
+        broken = false;
     }
 };
 
@@ -360,14 +238,12 @@ const wchar_t* rendererName(Renderer renderer) {
     switch (renderer) {
     case Renderer::gdi: return L"gdi";
     case Renderer::gdiplus: return L"gdiplus";
-    case Renderer::direct2d: return L"d2d";
-    case Renderer::direct2dSoftware: return L"d2d-software";
     }
     return L"";
 }
 
 bool parseRenderer(std::wstring_view name, Renderer& renderer) {
-    for (const auto r : {Renderer::gdi, Renderer::gdiplus, Renderer::direct2d, Renderer::direct2dSoftware}) {
+    for (const auto r : {Renderer::gdi, Renderer::gdiplus}) {
         if (name == rendererName(r)) {
             renderer = r;
             return true;
@@ -399,8 +275,7 @@ void simulateRenderFailure() { devices().simulate = true; }
 void shutdownRenderers() {
     auto& d = devices();
     d.gdiplus.unload();
-    d.direct2d.unload();
-    d.gdiplusTried = d.direct2dTried = false;
+    d.gdiplusTried = false;
     d.failed = d.simulate = false;
     ++d.epoch;
 }
@@ -498,36 +373,6 @@ bool Canvas::begin(SIZE size, COLORREF background) {
         d.failed = true;
         backend_->release();
         used_ = Renderer::gdi;
-    } else if (used_ == Renderer::direct2d || used_ == Renderer::direct2dSoftware) {
-        if (b.target && b.targetKind != used_) {
-            drop(b.brush);
-            drop(b.target);
-        }
-        if (!b.target) {
-            D2D1_RENDER_TARGET_PROPERTIES properties{};
-            properties.type = used_ == Renderer::direct2dSoftware ? D2D1_RENDER_TARGET_TYPE_SOFTWARE
-                                                                  : D2D1_RENDER_TARGET_TYPE_DEFAULT;
-            properties.pixelFormat = {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE};
-            properties.dpiX = properties.dpiY = 96.f;
-            const auto black = color(0);
-            if (SUCCEEDED(d.direct2d.factory->CreateDCRenderTarget(&properties, &b.target)) &&
-                SUCCEEDED(b.target->CreateSolidColorBrush(&black, nullptr, &b.brush))) {
-                b.targetKind = used_;
-                b.target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-            } else {
-                drop(b.brush);
-                drop(b.target);
-            }
-        }
-        if (b.target && SUCCEEDED(b.target->BindDC(dc_, &all))) {
-            b.target->BeginDraw();
-            const auto clear = color(background);
-            b.target->Clear(&clear);
-            drawing_ = true;
-            return true;
-        }
-        d.failed = true;
-        used_ = Renderer::gdi;
     }
     drawing_ = true;
     return true;
@@ -542,18 +387,9 @@ bool Canvas::end(HDC target, POINT origin) {
     if (used_ == Renderer::gdiplus) {
         d.gdiplus.deleteGraphics(b.graphics);
         b.graphics = nullptr;
-    } else if ((used_ == Renderer::direct2d || used_ == Renderer::direct2dSoftware) && b.target) {
-        const auto result = b.target->EndDraw();
-        if (result == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) {
-            drop(b.brush);
-            drop(b.target);
-            drawn = false;
-        } else if (FAILED(result)) {
-            d.failed = true;
-            drawn = false;
-        }
     }
-    if (used_ != Renderer::gdi && std::exchange(d.simulate, false)) {
+    const bool broken = std::exchange(b.broken, false);
+    if (used_ != Renderer::gdi && (std::exchange(d.simulate, false) || broken)) {
         d.failed = true;
         drawn = false;
     }
@@ -582,13 +418,7 @@ void Canvas::fillRound(const RECT& area, float radius, COLORREF value) {
         }
         g.closeFigure(b.path);
         g.fillColor(b.fill, argb(value));
-        g.fillPath(b.graphics, b.fill, b.path);
-    } else if (used_ != Renderer::gdi && b.target) {
-        const D2D1_ROUNDED_RECT shape{{static_cast<float>(area.left), static_cast<float>(area.top),
-                                       static_cast<float>(area.right), static_cast<float>(area.bottom)}, radius, radius};
-        const auto c = color(value);
-        b.brush->SetColor(&c);
-        b.target->FillRoundedRectangle(&shape, b.brush);
+        b.broken |= g.fillPath(b.graphics, b.fill, b.path) != 0;
     } else {
         const auto pen = SelectObject(dc_, GetStockObject(NULL_PEN));
         const auto brush = SelectObject(dc_, GetStockObject(DC_BRUSH));
@@ -624,13 +454,7 @@ void Canvas::strokeRound(const RECT& area, float radius, COLORREF value, float w
         g.closeFigure(b.path);
         g.penColor(b.pen, argb(value));
         g.penWidth(b.pen, width);
-        g.drawPath(b.graphics, b.pen, b.path);
-    } else if (used_ != Renderer::gdi && b.target) {
-        const float r = std::max(0.f, radius - inset);
-        const D2D1_ROUNDED_RECT shape{{area.left + inset, area.top + inset, area.right - inset, area.bottom - inset}, r, r};
-        const auto c = color(value);
-        b.brush->SetColor(&c);
-        b.target->DrawRoundedRectangle(&shape, b.brush, width, nullptr);
+        b.broken |= g.drawPath(b.graphics, b.pen, b.path) != 0;
     } else {
         const auto pen = CreatePen(PS_INSIDEFRAME, std::max(1, static_cast<int>(std::lround(width))), value);
         const auto old = SelectObject(dc_, pen);
@@ -647,26 +471,6 @@ void Canvas::text(std::wstring_view value, const RECT& area, HFONT font, COLORRE
     if (!drawing_ || value.empty() || area.right <= area.left || area.bottom <= area.top) return;
     auto& b = *backend_;
     const bool single = (format & DT_SINGLELINE) != 0;
-    if ((used_ == Renderer::direct2d || used_ == Renderer::direct2dSoftware) && b.target) {
-        if (const auto* f = devices().direct2d.format(font)) {
-            auto* layout = f->format;
-            layout->SetTextAlignment(format & DT_CENTER ? DWRITE_TEXT_ALIGNMENT_CENTER :
-                                     format & DT_RIGHT ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
-            layout->SetParagraphAlignment(!single ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR :
-                                          format & DT_VCENTER ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER :
-                                          format & DT_BOTTOM ? DWRITE_PARAGRAPH_ALIGNMENT_FAR : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            layout->SetWordWrapping(single ? DWRITE_WORD_WRAPPING_NO_WRAP : DWRITE_WORD_WRAPPING_WRAP);
-            const DWRITE_TRIMMING trimming{single ? DWRITE_TRIMMING_GRANULARITY_CHARACTER : DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0};
-            layout->SetTrimming(&trimming, single ? f->ellipsis : nullptr);
-            const D2D1_RECT_F box{static_cast<float>(area.left), static_cast<float>(area.top),
-                                  static_cast<float>(area.right), static_cast<float>(area.bottom)};
-            const auto c = color(ink);
-            b.brush->SetColor(&c);
-            b.target->DrawText(value.data(), static_cast<UINT>(value.size()), layout, &box, b.brush,
-                               D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
-            return;
-        }
-    }
     HDC dc = dc_;
     auto& g = devices().gdiplus;
     const bool borrowed = used_ == Renderer::gdiplus && g.getDc(b.graphics, &dc) == 0;
@@ -711,7 +515,7 @@ void Canvas::icon(Icon which, int x, int y, int size, COLORREF ink) {
         }
         g.penColor(b.pen, argb(ink));
         g.penWidth(b.pen, width);
-        g.drawPath(b.graphics, b.pen, b.path);
+        b.broken |= g.drawPath(b.graphics, b.pen, b.path) != 0;
         g.resetPath(b.path);
         bool dots{};
         for (const auto& op : ops) {
@@ -721,46 +525,7 @@ void Canvas::icon(Icon which, int x, int y, int size, COLORREF ink) {
         }
         if (dots) {
             g.fillColor(b.fill, argb(ink));
-            g.fillPath(b.graphics, b.fill, b.path);
-        }
-    } else if (used_ != Renderer::gdi && b.target) {
-        auto& d2d = devices().direct2d;
-        const auto c = color(ink);
-        b.brush->SetColor(&c);
-        ID2D1PathGeometry* geometry{};
-        ID2D1GeometrySink* sink{};
-        if (SUCCEEDED(d2d.factory->CreatePathGeometry(&geometry)) && SUCCEEDED(geometry->Open(&sink))) {
-            bool open{};
-            for (const auto& op : ops) {
-                switch (op.kind) {
-                case 'M':
-                    if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
-                    sink->BeginFigure({px(op.v[0]), py(op.v[1])}, D2D1_FIGURE_BEGIN_HOLLOW);
-                    open = true;
-                    break;
-                case 'L': sink->AddLine({px(op.v[0]), py(op.v[1])}); break;
-                case 'C': {
-                    const D2D1_BEZIER_SEGMENT curve{{px(op.v[0]), py(op.v[1])}, {px(op.v[2]), py(op.v[3])},
-                                                    {px(op.v[4]), py(op.v[5])}};
-                    sink->AddBezier(&curve);
-                    break;
-                }
-                case 'Z':
-                    if (open) sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                    open = false;
-                    break;
-                }
-            }
-            if (open) sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            if (SUCCEEDED(sink->Close())) b.target->DrawGeometry(geometry, b.brush, width, d2d.round);
-        }
-        drop(sink);
-        drop(geometry);
-        for (const auto& op : ops) {
-            if (op.kind != 'O' && op.kind != 'D') continue;
-            const D2D1_ELLIPSE shape{{px(op.v[0]), py(op.v[1])}, op.v[2] * scale, op.v[2] * scale};
-            if (op.kind == 'O') b.target->DrawEllipse(&shape, b.brush, width, d2d.round);
-            else b.target->FillEllipse(&shape, b.brush);
+            b.broken |= g.fillPath(b.graphics, b.fill, b.path) != 0;
         }
     } else {
         LOGBRUSH stroke{BS_SOLID, ink, 0};

@@ -1,5 +1,6 @@
-// U0: every renderer draws the shared shapes, 1,000 frames leave GDI and USER
-// object counts flat, a failed frame falls back to GDI, and every icon is valid.
+// U0: GDI+ and the GDI fallback draw the shared shapes, 1,000 frames leave GDI
+// and USER object counts flat, a failed frame falls back to GDI, GDI+ unloads and
+// starts again, and every icon is valid.
 #include "canvas.h"
 
 #include <cstdio>
@@ -141,7 +142,8 @@ void checkFallback(HFONT font) {
 void checkShutdown(HFONT font) {
     Target target;
     Canvas canvas;
-    for (const auto renderer : {Renderer::gdiplus, Renderer::direct2d}) {
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto renderer = Renderer::gdiplus;
         preferRenderer(renderer);
         canvas.begin(frame, background);
         draw(canvas, font);
@@ -168,12 +170,12 @@ void checkIcons() {
 }
 
 void checkNames() {
-    for (const auto r : {Renderer::gdi, Renderer::gdiplus, Renderer::direct2d, Renderer::direct2dSoftware}) {
+    for (const auto r : {Renderer::gdi, Renderer::gdiplus}) {
         Renderer parsed{};
         require(parseRenderer(rendererName(r), parsed) && parsed == r, "renderer name round trip");
     }
     Renderer parsed{};
-    require(!parseRenderer(L"opengl", parsed) && !parseRenderer(L"", parsed), "unknown renderer names");
+    require(!parseRenderer(L"d2d", parsed) && !parseRenderer(L"", parsed), "unknown renderer names");
 }
 }
 
@@ -184,8 +186,7 @@ int main() {
     const auto font = CreateFontIndirectW(&metrics.lfMessageFont);
     checkNames();
     checkIcons();
-    for (const auto r : {Renderer::gdi, Renderer::gdiplus, Renderer::direct2d, Renderer::direct2dSoftware})
-        checkRenderer(r, font);
+    for (const auto r : {Renderer::gdi, Renderer::gdiplus}) checkRenderer(r, font);
     checkFallback(font);
     checkShutdown(font);
     DeleteObject(font);

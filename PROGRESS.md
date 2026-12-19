@@ -1,6 +1,57 @@
 # Paperly progress
 
-<a id="phase-eight"></a>
+<a id="ui-u0"></a>
+## UI rebuild U0 / Foundations / 20 December 2026
+
+**Branch `ui/u0-foundations`. Nothing visible changes with the default `chrome=classic`.**
+
+- **New modules:**
+  - `Theme`: light, dark and high-contrast tokens, plus the Phase 8 colours for classic. Every colour now comes from `theme.cpp`.
+  - `Commands`: one table. The classic menus and accelerators are generated from it with unchanged ids.
+  - `Canvas`: GDI+ with a GDI fallback.
+  - 40 stroke icons.
+  - `Uia`: name, role, state and `announce()`.
+- **Flag:** `[Editor] chrome=new|classic` in `writing.ini`.
+- **Deferred:** `Popup` moves to U1 and `Sheet` to U4, as agreed in the plan.
+- **Toolchain:** the evidence is GCC 16.2 x64. MSVC was not available on this host.
+
+### Exit gate
+
+- **Contrast ([ui_theme](out/ui-u0-evidence/ui_theme.txt)).** Every text and background pair passes in light and dark.
+  - Light text pairs measure at least 4.66:1. The lowest are ribbon on surface at 4.66 and success on surface at 4.69. Dark text pairs measure at least 6.07:1.
+  - Focus rings measure at least 5.50:1. Ribbon and success marks on mica measure 4.22 and 4.25, against 3:1. Ribbon and success text is used only on surface and paper.
+  - High contrast takes system colours, and classic equals the Phase 8 literals.
+- **Renderer ([ADR 0001](docs/adr/0001-chrome-renderer.md)).** GDI+ is chosen, with GDI as the fallback.
+  - The record lists private working set, private commit, startup, first paint, Quick Note and frame time for GDI, GDI+, Direct2D and Direct2D software. Phase 8 and classic are the baselines, from [two interleaved runs](out/ui-u0-evidence/renderer/renderer-spike.json).
+  - Against Phase 8, GDI+ adds 0.41 MiB private working set and 0.54 MiB private commit. Its first chrome paint takes 6.1 ms and a frame takes 1.10 ms.
+  - Hardware Direct2D adds 4.85 MiB and 6.36 MiB, and delays the first character by 52 ms.
+- **Menus ([ui_commands](out/ui-u0-evidence/ui_commands.txt)).** The test walks the built menu handles recursively. All 84 menu commands in 11 menus are in `Commands`, and each sits in the menu it names. Labels, order, separators and initial states match a Phase 8 snapshot copied from the original `createControls()`, and so do all 32 accelerators.
+- **Classic suites ([Debug results](out/ui-u0-evidence/verify-debug-results.log)).** `verify_x64.py --prefix ui-u0` passed the whole Debug half with `chrome=classic`:
+  - all 10 CTest suites;
+  - export UI and export edge cases;
+  - the library journey;
+  - motion;
+  - capture: surface, session, durability, hotkey, recovery, large note, and 100 cycles at 49.6 ms p95 paste and 57.1 ms p95 first commit.
+- **Release half not run.** Claude Code stopped the run while it was compiling the Release build, because the system was critically low on memory. Rerun `python tests/verify_x64.py --prefix ui-u0` before calling U0 done.
+
+### Other checks
+
+- **Flag journey ([ui_foundations.py](out/ui-u0-evidence/foundations/ui-foundations.json)).** It ran on a separate desktop of the interactive window station, using `PrintWindow`, and read real pixels.
+  - Classic chrome and paper: light #F0EEE7 / #FAF8F1, dark #191A18 / #20211F.
+  - `chrome=new`: light #ECEAE2 / #FFFDF7, dark #1B1C1A / #232422.
+  - Both follow View → Light, Dark and Follow system, and a `WM_SETTINGCHANGE` broadcast.
+  - The shipped Phase 8 app [gives the same classic pixels](out/ui-u0-evidence/foundations-phase8/ui-foundations.json).
+- **Imports.** The U0 Release executable [imports the same DLLs](out/ui-u0-evidence/imports-u0.txt) as the [shipped Phase 8 build](out/ui-u0-evidence/imports-phase8.txt). UIAutomationCore and oleaut32 load only when a screen reader may be listening, and GDI+ only on the first chrome frame.
+- **Canvas ([ui_canvas](out/ui-u0-evidence/ui_canvas.txt)).** GDI and GDI+ each drew 1,000 frames with flat GDI and USER object counts. A failed GDI+ frame was redrawn at once with GDI. GDI+ unloads and starts again, and all 40 icons parse inside the 24-unit grid.
+- **Accessibility ([ui_accessibility](out/ui-u0-evidence/ui_accessibility.txt)).** Name, role and state set through Dynamic Annotation read back through `AccessibleObjectFromWindow`, and can be cleared. With no UIA client listening, `announce()` falls back to the Phase 8 name-change event.
+
+### Not yet checked
+
+- `chrome=new` at 150 % and 200 % scaling and in live high contrast. These need the interactive desktop.
+- Narrator reading of the probe and of UIA announcements.
+- The Release verification half.
+
+
 ## Phase 8 / Paperly 0.8.0 / 18 December 2026
 
 **Unsigned internal candidate.** [Windows x64 Setup](out/phase-eight-x64/Paperly-0.8.0-x64-Setup.exe) is 22,029,810 bytes. The [portable archive](out/phase-eight-x64/Paperly-0.8.0-x64.zip) is 23,358,382 bytes. The [SHA-256 manifest](out/phase-eight-x64/SHA256SUMS.txt) covers both packages and all 143 staged files. Editor SHA-256 is 28D2F40E3E0201C1312C9795FC9C6941275797DF8F0F210A75CD2568E658D29A.

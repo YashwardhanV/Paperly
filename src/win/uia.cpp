@@ -2,7 +2,6 @@
 
 #include <iterator>
 #include <oleacc.h>
-#include <oleauto.h>
 #include <uiautomation.h>
 
 namespace paperly {
@@ -19,8 +18,7 @@ void withServices(F&& action) {
 
 void setNumber(HWND control, const MSAAPROPID& property, LONG value) {
     withServices([&](IAccPropServices& properties) {
-        VARIANT number;
-        VariantInit(&number);
+        VARIANT number{};  // Zeroed, as VariantInit does, without importing oleaut32.
         V_VT(&number) = VT_I4;
         V_I4(&number) = value;
         properties.SetHwndProp(control, OBJID_CLIENT, CHILDID_SELF, property, number);
@@ -32,12 +30,15 @@ T procedure(HMODULE module, const char* name) {
     return reinterpret_cast<T>(reinterpret_cast<void (*)()>(GetProcAddress(module, name)));
 }
 
-// UI Automation core loads only when an assistive client may be present, so a
-// session without one keeps the Phase 8 module set and footprint.
+// UI Automation core, and oleaut32 for its BSTR arguments, load only when an
+// assistive client may be present, so a session without one keeps the Phase 8
+// module set and footprint.
 struct Automation {
     decltype(&UiaClientsAreListening) listening{};
     decltype(&UiaHostProviderFromHwnd) host{};
     decltype(&UiaRaiseNotificationEvent) notify{};
+    decltype(&SysAllocString) allocate{};
+    decltype(&SysFreeString) free{};
 };
 
 const Automation* automation() {
@@ -50,16 +51,19 @@ const Automation* automation() {
     if (!reader && !GetModuleHandleW(L"UIAutomationCore.dll")) return nullptr;
     attempted = true;
     const auto module = LoadLibraryExW(L"UIAutomationCore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!module) return nullptr;
-    api.listening = procedure<decltype(api.listening)>(module, "UiaClientsAreListening");
-    api.host = procedure<decltype(api.host)>(module, "UiaHostProviderFromHwnd");
-    api.notify = procedure<decltype(api.notify)>(module, "UiaRaiseNotificationEvent");
-    if (!api.listening || !api.host || !api.notify) {
-        api = {};
-        FreeLibrary(module);
-        return nullptr;
+    const auto strings = LoadLibraryExW(L"oleaut32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (module && strings) {
+        api.listening = procedure<decltype(api.listening)>(module, "UiaClientsAreListening");
+        api.host = procedure<decltype(api.host)>(module, "UiaHostProviderFromHwnd");
+        api.notify = procedure<decltype(api.notify)>(module, "UiaRaiseNotificationEvent");
+        api.allocate = procedure<decltype(api.allocate)>(strings, "SysAllocString");
+        api.free = procedure<decltype(api.free)>(strings, "SysFreeString");
+        if (api.listening && api.host && api.notify && api.allocate && api.free) return &api;
     }
-    return &api;
+    api = {};
+    if (module) FreeLibrary(module);
+    if (strings) FreeLibrary(strings);
+    return nullptr;
 }
 }
 
@@ -91,15 +95,15 @@ bool announce(HWND source, const wchar_t* text, Urgency urgency) {
     if (const auto* api = automation(); api && api->listening()) {
         IRawElementProviderSimple* provider{};
         if (SUCCEEDED(api->host(source, &provider)) && provider) {
-            const auto display = SysAllocString(text);
-            const auto activity = SysAllocString(L"Paperly.Status");
+            const auto display = api->allocate(text);
+            const auto activity = api->allocate(L"Paperly.Status");
             const auto result = display && activity ?
                 api->notify(provider, NotificationKind_Other,
                             urgency == Urgency::important ? NotificationProcessing_ImportantMostRecent
                                                           : NotificationProcessing_MostRecent,
                             display, activity) : E_OUTOFMEMORY;
-            SysFreeString(display);
-            SysFreeString(activity);
+            api->free(display);
+            api->free(activity);
             provider->Release();
             if (SUCCEEDED(result)) return true;
         }

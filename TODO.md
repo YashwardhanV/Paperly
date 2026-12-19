@@ -2,6 +2,28 @@
 
 The [roadmap](Paperly-Architecture.md#section-21) has nine phases, numbered 0–8. Phase 8 has an unsigned 0.8.0 package. Reference qualification is open. See the [handoff](HANDOFF.md) for commands and [progress](PROGRESS.md#phase-eight) for evidence.
 
+## UI rebuild / [plan](docs/UI-REBUILD.md)
+
+Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chrome=classic` stays the default and must pass every existing suite.
+
+- [ ] **U0 Foundations** on `ui/u0-foundations`.
+  - Built Theme, Commands, Canvas (GDI+ with a GDI fallback), 40 icons, Uia and the `chrome` flag.
+  - The renderer is chosen in [ADR 0001](docs/adr/0001-chrome-renderer.md).
+  - Evidence is in [progress](PROGRESS.md#ui-u0).
+  - Popup moves to U1 and Sheet to U4.
+  - Three of the four exit gate checks pass. Classic also passed the Debug half of `verify_x64.py --prefix ui-u0`.
+  - Tick U0 once the Release half passes. That run was stopped for low system memory during the Release build.
+- [ ] U0 visual follow-up on the interactive desktop:
+  - Look at `chrome=new` at 100 %, 150 % and 200 % scaling, in light, dark and high contrast.
+  - Confirm that Narrator reads the probe's name and role and announces status changes through UIA.
+- [ ] U1 Title bar, no menu bar, Ctrl+K. Includes `Popup`.
+- [ ] U2 Sidebar and note list.
+- [ ] U3 Editor chrome and easier writing.
+- [ ] U4 Sheets instead of dialogs, and Settings. Includes `Sheet`.
+- [ ] U5 Study and spaced review.
+- [ ] U6 New features.
+- [ ] U7 Feedback, first run, cleanup and release.
+
 ## Phase Eight / Release qualification in progress
 
 - [x] Build per-user x64 Setup with uninstall, both shortcuts, portable archive, inventory, hashes, [release notes](packaging/RELEASE-NOTES.md) and [recovery guide](packaging/README.md#recover-after-reinstall-or-transfer).

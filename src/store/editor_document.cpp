@@ -300,6 +300,66 @@ bool EditorDocument::indentCode(TextRange selection, bool outdent, TextRange& re
     return true;
 }
 
+int EditorDocument::convert(const Shortcut& shortcut, TextRange selection) {
+    const auto& cuts = shortcut.cuts;
+    if (cuts.empty() || shortcut.insert.find(u'\n') != std::u16string::npos) return -1;
+    const int size = static_cast<int>(text_.size());
+    int previous = 0;
+    for (const auto& cut : cuts) {
+        if (cut.start < previous || cut.start > cut.end || cut.end > size || betweenSurrogates(text_, cut.start) ||
+            betweenSurrogates(text_, cut.end)) return -1;
+        if (std::find(text_.begin() + cut.start, text_.begin() + cut.end, u'\n') != text_.begin() + cut.end) return -1;
+        previous = cut.end;
+    }
+    const TextRange range{cuts.front().start, cuts.back().end};
+    const auto block = blockAt(range.start);
+    if (blockAt(range.end) != block || betweenSurrogates(text_, selection.start) || betweenSurrogates(text_, selection.end))
+        return -1;
+    const int inserted = static_cast<int>(shortcut.insert.size());
+    // Where an old position lands: removed characters collapse onto their cut, and the
+    // inserted text sits at the first cut.
+    const auto map = [&](int x) {
+        int delta = 0;
+        for (std::size_t i = 0; i < cuts.size(); ++i) {
+            const int added = i == 0 ? inserted : 0;
+            if (x <= cuts[i].start) return x + delta;
+            if (x < cuts[i].end) return cuts[i].start + delta + added;
+            delta += added - (cuts[i].end - cuts[i].start);
+        }
+        return x + delta;
+    };
+    auto replacement = shortcut.insert;
+    for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
+        replacement.append(text_, cuts[i].end, cuts[i + 1].start - cuts[i].end);
+    std::vector<InlineSpan> spans;
+    spans.reserve(spans_.size() + 1);
+    for (const auto& span : spans_) {
+        InlineSpan moved = span;
+        moved.start = map(span.start);
+        moved.end = map(span.end);
+        if (moved.start < moved.end) spans.push_back(std::move(moved));
+    }
+    if (shortcut.kind) {
+        const int from = map(cuts.front().end), to = map(cuts.back().start);
+        if (cuts.size() < 2 || from >= to) return -1;
+        spans.push_back({from, to, *shortcut.kind, {}});
+    }
+    auto annotations = annotations_;
+    for (auto& a : annotations) if (a.at >= 0) a.at = map(a.at);
+    const std::vector<BlockId> none;
+    auto inverse = apply(range, replacement, selection, &none, &spans);
+    annotations_ = std::move(annotations);
+    if (shortcut.role) {
+        auto& style = styles_[block];
+        style.role = *shortcut.role;
+        if (style.role != Role::list) style.depth = 0;
+    }
+    breakTyping();
+    discardRedo();
+    retain(undo_, std::move(inverse));
+    return map(selection.end);
+}
+
 bool EditorDocument::replace(TextRange range, const std::u16string& text, TextRange selection, bool typing,
                              std::optional<Role> role, unsigned inlineMask) {
     if (range.start >= 0 && range.end >= range.start &&

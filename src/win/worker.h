@@ -12,7 +12,7 @@
 namespace paperly {
 constexpr UINT storageMessage = WM_APP + 2;
 enum class Operation { initialize, organize, defaults, load, save, saveView, inbox, checkpoint, history, preview, restoreNote,
-                       trash, trashList, reinstate, emptyTrash, backup, restoreLibrary };
+                       trash, trashList, reinstate, emptyTrash, backup, restoreLibrary, purge };
 
 struct Work {
     Operation operation{};

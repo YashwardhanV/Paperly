@@ -1,5 +1,30 @@
 # Paperly handoff
 
+## UI rebuild / U0–U3 / 20 December 2026
+
+The new interface is being built in phases U0–U7 from the [plan](docs/UI-REBUILD.md). U0 is on `ui/u0-foundations`; U1, U2 and U3 are committed together on `ui/u1-titlebar-palette`. Status and open desktop checks are in [TODO](TODO.md#ui-rebuild--plan), and evidence in [progress](PROGRESS.md#ui-u3).
+
+**Turning it on.** Classic stays the default. Add `[Editor] chrome=new` to `writing.ini` in the profile directory (for a test profile, `%LOCALAPPDATA%\Paperly\test-profiles\<name>\writing.ini`). `chrome=classic` brings back the Phase 8 interface; U7 removes the flag. The packaged [guide](packaging/README.md) still describes classic only.
+
+**What `chrome=new` has**
+
+- U1: a custom title bar with no menu bar, the Ctrl+K palette for notes, commands and notebooks, and an in-note find bar. Alt or F10 alone opens the palette in command mode; ⋯ holds the classic menus.
+- U2: a sidebar and a rich note list that scroll through the whole library, with row actions, Trash and an Undo toast. Below 1,180 DIP the sidebar becomes a rail; below 860 the list becomes a drawer (Ctrl+O).
+- U3: a format toolbar, paper styles (Notebook, Clean, Study, Night), format as you type, a slash menu, a selection bubble, code block and margin chips, quiet saving, and a toolbar that hides after 2 s of typing.
+
+**Keys added in `chrome=new`:** Ctrl+K search, Ctrl+Shift+P commands, Ctrl+. selection actions, Ctrl+Shift+N new note (Ctrl+N stays Quick Note), F6 to move between the sidebar, the list, the toolbar and the page. Typing `# `, `## `, `### `, `- `, `* ` or `> ` at the start of a paragraph, `**bold**`, `_italic_` or `==highlight==`, or ```` ``` ```` then Enter formats as you type; Ctrl+Z right after restores the characters. `/` at the start of a paragraph or after a space opens the slash menu.
+
+**Settings until U4's Settings page.** ⋯ › View has Show format toolbar, Hide toolbar while typing and Format as you type. They are saved on close as `toolbar`, `hideToolbar` and `autoformat` in `[Editor]`.
+
+**Where the code is**
+
+- `src/win/theme`, `canvas`, `icons.h`, `commands`, `uia`: U0's shared pieces. Every command, including U3's ids 300–314, is in the `Commands` table.
+- `src/win/palette`, `reader`, `findbar`, `toast`: U1. `library_view` and the `Panels` model: U2.
+- `src/win/toolstrip` (a native Toolbar painted through Canvas), `formatbar`, `bubble`, `slash`: U3. `src/store/shortcuts` holds the typed shortcuts, the code language label and Copy as Markdown; `EditorDocument::convert` makes each shortcut one undo step.
+- `src/win/main.cpp` wires it all in its `chrome=new` sections (`modernMessage`, `layoutModern`, `modernKeys`, `modernCommand` and the U3 functions).
+
+**Testing it.** `verify_x64.py` runs the four UI journeys listed under [Build and verify](#build-and-verify). On the harness's private window station `IsWindowVisible` is false for every window and `WM_PAINT` never arrives: check the `WS_VISIBLE` style, and time paints on a desktop of the interactive station.
+
 ## Paperly 0.8.0 / Phase 8 / 18 December 2026
 
 Use the [unsigned setup](out/phase-eight-x64/Paperly-0.8.0-x64-Setup.exe) or [portable ZIP](out/phase-eight-x64/Paperly-0.8.0-x64.zip) for local evaluation. The [release checklist](packaging/CHECKLIST.md) contains exact build and test commands, signing configuration, compatibility matrix and tester protocol. See [results](PROGRESS.md#phase-eight) and [recovery instructions](packaging/README.md#recover-after-reinstall-or-transfer).
@@ -104,7 +129,16 @@ For Kindle compatibility use [Amazon Kindle Previewer](https://kdp.amazon.com/en
 
 ## Build and verify
 
-Run `python tests/verify_x64.py` from an x64 MSVC developer shell or with WinLibs x64, CMake and Ninja on PATH. The optional `--tools` argument accepts a DevTools directory containing `winlibs/mingw64/bin`, `cmake-*/bin` and `ninja`. The default local directory is `out/DevTools`. This builds isolated Debug and Release trees, checks the AMD64 executable header, runs six CTest suites, the export and library journeys, the Release search benchmark, the motion tests and all seven earlier Windows harness modes and records results under each build's evidence folder. Manual input, accessibility and visual checks are still required.
+Run `python tests/verify_x64.py` from an x64 MSVC developer shell or with WinLibs x64, CMake and Ninja on PATH. The optional `--tools` argument accepts a DevTools directory containing `winlibs/mingw64/bin`, `cmake-*/bin` and `ninja`. The default local directory is `out/DevTools`. This builds isolated Debug and Release trees, checks the AMD64 executable header, runs the CTest suites, the export and library journeys, the Release search benchmark, the motion tests and all seven earlier Windows harness modes and records results under each build's evidence folder. Manual input, accessibility and visual checks are still required.
+
+It also runs the UI rebuild journeys, which switch their own test profile to `chrome=new`:
+
+- `tests/ui_foundations.py`: the U0 flag journey.
+- `tests/ui_palette.py exe evidence [journey|benchmark|quick]`: U1. It covers the title bar, the Ctrl+K palette, the command walk and the find bar, the 10,000-note palette search benchmark, and Quick Note first paint in classic and new chrome.
+- `tests/ui_library.py exe evidence [journey|benchmark]`: U2. It covers the sidebar and note list by keyboard, the Narrator row name and responsive widths. Its benchmark measures note switching and scrolling 10,000 rows.
+- `tests/ui_editor.py exe evidence [journey|benchmark|screens]`: U3. The journey covers the format toolbar, typed shortcuts with one-step undo, the slash menu, the selection bubble, code and margin chips, simulated composition, quiet saving, hiding the toolbar while typing, paper styles, the overflow and Quick Note. It runs on a private window station so it can own the clipboard. The benchmark times typing with the toolbar shown and hidden; `screens` writes PNG captures for review. Both use a desktop on the interactive station, where `WM_PAINT` arrives.
+
+Benchmarks assert their budgets only when the executable path contains `release`. `tests/ui_chrome.py` holds the shared helpers.
 
 The optional performance mode runs with `python tests/capture.py out/phase-seven-x64/Paperly.exe out/phase-seven-evidence/performance --performance-only`. Append `--no-typing-trace` and use a separate evidence folder to compare typing without per-character log writes. The timing ends at message dispatch.
 

@@ -32,6 +32,8 @@ public:
     Note restoreVersion(NoteId note, std::int64_t revisionId, const std::string& batch);
     void trash(NoteId note, bool trashed);
     void emptyTrash();
+    // Deletes one note in Trash permanently.
+    void purge(NoteId note);
     void backup(const std::filesystem::path& destination);
     static void restore(const std::filesystem::path& directory, const std::filesystem::path& source);
 

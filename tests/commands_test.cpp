@@ -244,8 +244,54 @@ void checkEnabled() {
 }
 }
 
+// U1 exit gate: every command the palette lists is findable by its own title,
+// ranked first, and the modern keys only add chords without changing classic ones.
+void checkPalette() {
+    const CommandState normal{false, true, true, true, true, true, true};
+    const CommandState quick{true, true, true, true, true, true, true};
+    std::set<std::wstring> titles;
+    std::size_t listed{};
+    for (const auto& command : commandTable()) {
+        if (command.flags & contextual) {
+            const auto found = matchCommands(commandTitle(command), normal);
+            require(std::ranges::find(found, &command) == found.end(), "contextual command hidden: " + narrow(commandTitle(command)));
+            continue;
+        }
+        const auto& state = (command.flags & quickOnly) ? quick : normal;
+        const auto title = commandTitle(command);
+        require(titles.insert(title).second, "unique palette title: " + narrow(title));
+        const auto found = matchCommands(title, state);
+        require(!found.empty() && found.front() == &command, "palette finds " + narrow(title) + " first");
+        ++listed;
+    }
+    require(matchCommands(L"", normal).size() + 1 == listed, "empty query lists every normal command");
+    require(!matchCommands(L"zoom", normal).empty() && matchCommands(L"zoom", normal).front()->id == zoomIn, "word prefix");
+    // "night" is a keyword of Theme: dark and, since U3, a title word of Paper: Night, which ranks first.
+    const auto night = matchCommands(L"night", normal);
+    require(std::ranges::find(night, lookupCommand(darkTheme)) != night.end() && night.front()->id == paperBase + 3,
+            "keywords match, after title words");
+    require(matchCommands(L"ctrl+k", normal).front()->id == paletteCommand, "shortcut text matches");
+    require(matchCommands(L"zzz", normal).empty(), "no match");
+    require(std::ranges::none_of(matchCommands(L"", {}), [](const CommandInfo* c) { return (c->flags & modernOnly) != 0; }),
+            "classic state hides modern commands");
+    require(std::ranges::none_of(matchCommands(L"", quick), [](const CommandInfo* c) { return (c->flags & normalOnly) != 0; }),
+            "Quick Note hides library commands");
+    // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P and Ctrl+. (U3), with no chord used twice.
+    const auto modern = acceleratorKeys(true);
+    require(modern.size() == acceleratorKeys().size() + 3, "modern adds three keys");
+    std::set<std::pair<BYTE, WORD>> chords;
+    for (const auto& a : modern) require(chords.insert({a.fVirt, a.key}).second, "duplicate modern chord");
+    const auto table = createAccelerators(true);
+    require(table && CopyAcceleratorTableW(table, nullptr, 0) == static_cast<int>(modern.size()), "modern table");
+    if (table) DestroyAcceleratorTable(table);
+    require(!commandAvailable(*lookupCommand(copyCodeCommand), {false, false, false, false, true}),
+            "Copy code block needs the caret in code");
+    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P and Ctrl+.\n", listed);
+}
+
 int main() {
     checkTable();
+    checkPalette();
     checkMenus();
     checkAccelerators();
     checkEnabled();

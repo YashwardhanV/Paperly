@@ -16,9 +16,22 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
 - [ ] U0 visual follow-up on the interactive desktop:
   - Look at `chrome=new` at 100 %, 150 % and 200 % scaling, in light, dark and high contrast.
   - Confirm that Narrator reads the probe's name and role and announces status changes through UIA.
-- [ ] U1 Title bar, no menu bar, Ctrl+K. Includes `Popup`.
-- [ ] U2 Sidebar and note list.
-- [ ] U3 Editor chrome and easier writing.
+- [ ] **U1 Title bar, no menu bar, Ctrl+K** on `ui/u1-titlebar-palette`, committed together with U2 and U3.
+  - Built: the custom title bar, the Ctrl+K palette (the plan's `Popup`), the find bar and the Undo toast. Evidence is in [progress](PROGRESS.md#ui-u1).
+  - The command and search gates pass in Release.
+  - Hit tests, the maximise button and MSAA names pass.
+  - Tick U1 after the desktop checks: the Snap Layouts flyout, Alt+Space, dragging between monitors at different DPI, and Narrator speaking the palette count.
+- [ ] **U2 Sidebar and note list**, in the same tree as U1.
+  - Built: the sidebar, the rich note list, scrolling instead of paging, row actions, Trash, and the responsive widths. Evidence is in [progress](PROGRESS.md#ui-u2).
+  - The switch, scroll-memory and Narrator-row gates pass in Release.
+  - Keyboard actions pass except Pin, which moves to U6. Copy as Markdown arrived in U3 (selection or whole note); the row menu entry waits for U6.
+  - Tick U2 after Pin and a high-contrast check of focus rectangles.
+  - Deferred to U4–U6: the Today, Ribbons, Review and Settings rows, and drag to reorder or move.
+- [ ] **U3 Editor chrome and easier writing**, in the same tree as U1 and U2.
+  - Built: the format toolbar, paper styles, format as you type, the slash menu, the selection bubble, code block chips, margin chips, quiet saving and hiding the toolbar while typing. Evidence is in [progress](PROGRESS.md#ui-u3).
+  - The undo, code-block, focus and typing-budget gates pass, checked by `ui_shortcuts` and `tests/ui_editor.py`.
+  - Tick U3 after the desktop checks: real Hindi Phonetic composition, Narrator speaking the toolbar, slash menu and bubble, high contrast, and 150 % and 200 % scaling.
+  - Deferred to U6: Checklist in the slash menu and as `[ ] `, Link in the bubble and Link to note in the slash menu.
 - [ ] U4 Sheets instead of dialogs, and Settings. Includes `Sheet`.
 - [ ] U5 Study and spaced review.
 - [ ] U6 New features.

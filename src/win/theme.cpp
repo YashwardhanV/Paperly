@@ -62,6 +62,10 @@ Theme Theme::resolve(Scheme scheme, ChromeStyle style) {
         theme.code = theme.paper;
         theme.highlight = GetSysColor(COLOR_HIGHLIGHT);
         theme.inks = {text, text, text, text};
+        theme.selected = theme.selectedRing = GetSysColor(COLOR_HIGHLIGHT);
+        theme.selectedInk = GetSysColor(COLOR_HIGHLIGHTTEXT);
+        theme.card = theme.hover = theme.field = GetSysColor(COLOR_WINDOW);
+        theme.cardRing = theme.fieldRing = text;
         if (style == ChromeStyle::classic) {
             theme.chrome = GetSysColor(COLOR_BTNFACE);
             theme.chromeSecondary = GetSysColor(COLOR_BTNTEXT);
@@ -91,7 +95,25 @@ Theme Theme::resolve(Scheme scheme, ChromeStyle style) {
         theme.highlight = theme[Token::highlight];
         theme.inks[0] = theme[Token::ink];
     }
+    const auto paper = theme[Token::paper], ink = theme[Token::ink], accent = theme[Token::accent];
+    theme.selected = mix(paper, accent, dark ? 40 : 24);
+    theme.selectedRing = mix(paper, accent, dark ? 110 : 80);
+    theme.selectedInk = ink;
+    theme.card = dark ? mix(theme[Token::surface], ink, 14) : paper;
+    theme.cardRing = mix(theme[Token::rule], ink, dark ? 40 : 30);
+    theme.hover = mix(theme[Token::surface], ink, dark ? 18 : 12);
+    theme.field = mix(theme[Token::mica], paper, 170);
+    theme.fieldRing = mix(theme[Token::rule], ink, dark ? 30 : 22);
     return theme;
+}
+
+COLORREF mix(COLORREF first, COLORREF second, int amount) {
+    amount = std::clamp(amount, 0, 255);
+    const auto blend = [amount](unsigned a, unsigned b) {
+        return static_cast<BYTE>((a * (255 - amount) + b * amount + 127) / 255);
+    };
+    return RGB(blend(GetRValue(first), GetRValue(second)), blend(GetGValue(first), GetGValue(second)),
+               blend(GetBValue(first), GetBValue(second)));
 }
 
 bool highContrastActive() {

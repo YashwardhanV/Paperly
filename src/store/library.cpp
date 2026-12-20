@@ -48,8 +48,10 @@ std::string expression(const LibraryQuery& query) {
             if (c == '"') result += '"';
             result += c;
         }
-        result += query.mode == SearchMode::prefix ? "\"*" : "\"";
         i = query.text.find_first_not_of(" \t\r\n",end);
+        const bool last = i == std::string::npos;
+        const bool prefix = query.mode == SearchMode::prefix || (query.mode == SearchMode::typing && last);
+        result += prefix ? "\"*" : "\"";
     }
     return result;
 }
@@ -63,6 +65,7 @@ std::string filter(const LibraryQuery& query) {
 constexpr auto columns = "n.id,n.notebook_id,coalesce(n.manual_title,n.derived_title),k.title,n.rev,";
 constexpr auto joinBook = " JOIN notebooks k ON k.id=n.notebook_id ";
 constexpr unsigned searchSize = 25;
+unsigned pageSize(const LibraryQuery& query) { return query.limit ? std::min(query.limit,1000u) : 50u; }
 Hit hit(Statement& row, Cursor cursor) {
     Hit h{row.number(0),row.number(1),cursor.source ? cursor.id : 0,row.string(2),row.string(3),cursor};
     h.revision = row.number(4);
@@ -90,7 +93,8 @@ void titles(sqlite3* db, const LibraryQuery& query, Page& page) {
     const std::string key = query.notebook > 0 ? "n.sort_key" : "-n.activity";
     auto sql = std::string("SELECT ") + columns + key + " FROM notes n" + joinBook + "WHERE " + filter(query);
     if (query.after.id) sql += " AND (" + key + ",n.id)>(?1,?2)";
-    sql += " ORDER BY " + std::string(query.notebook > 0 ? "n.sort_key" : "n.activity DESC") + ",n.id LIMIT 51";
+    sql += " ORDER BY " + std::string(query.notebook > 0 ? "n.sort_key" : "n.activity DESC") + ",n.id LIMIT " +
+        std::to_string(pageSize(query) + 1);
     Statement row(db,sql.c_str());
     if (query.after.id) {
         row.bind(1,query.after.key);
@@ -206,6 +210,60 @@ void snippets(sqlite3* db, const LibraryQuery& q, Page& page) {
         }
     }
 }
+
+// Row details for the note list. Each is an indexed lookup per visible row.
+void details(sqlite3* db, Page& page) {
+    Statement blocks(db,"SELECT text_utf8 FROM blocks WHERE note_id=? ORDER BY sort_key,id LIMIT 6");
+    Statement manual(db,"SELECT manual_title IS NOT NULL AND manual_title<>'' FROM notes WHERE id=?");
+    Statement marks(db,"SELECT coalesce(sum(question=0),0),coalesce(sum(question=1),0) FROM anchors WHERE note_id=?");
+    Statement edited(db,"SELECT max(created_utc) FROM revisions WHERE note_id=?");
+    constexpr std::size_t snippetSize = 140;
+    for (auto& h : page.hits) {
+        manual.bind(1,h.note);
+        const bool named = manual.next() && manual.number(0);
+        manual.reset();
+        blocks.bind(1,h.note);
+        // The derived title is the first non-empty line, so the snippet starts after it.
+        bool skipped = named;
+        while (blocks.next() && h.snippet.size() < snippetSize) {
+            auto text = blocks.units(0);
+            const auto first = text.find_first_not_of(u" \t");
+            if (first == std::u16string::npos) continue;
+            if (!skipped) { skipped = true; continue; }
+            if (!h.snippet.empty()) h.snippet += u' ';
+            // Copy one unit past the limit, so the cut below still sees the overflow. Appending a whole
+            // block and then resizing would keep the block's capacity alive for every loaded row.
+            h.snippet.append(text,first,snippetSize + 1 - std::min(h.snippet.size(),snippetSize + 1));
+        }
+        blocks.reset();
+        if (h.snippet.size() > snippetSize) {
+            auto end = snippetSize;
+            if (h.snippet[end] >= 0xdc00 && h.snippet[end] <= 0xdfff) --end;
+            h.snippet.resize(end);
+            h.snippet += u"…";
+        }
+        h.detailed = true;
+        marks.bind(1,h.note);
+        if (marks.next()) {
+            h.ribbons = static_cast<int>(marks.number(0));
+            h.questions = static_cast<int>(marks.number(1));
+        }
+        marks.reset();
+        edited.bind(1,h.note);
+        if (edited.next() && !edited.isNull(0)) h.edited = edited.string(0);
+        edited.reset();
+    }
+}
+
+void counts(sqlite3* db, Page& page) {
+    Statement live(db,"SELECT notebook_id,count(*) FROM notes WHERE deleted_utc IS NULL GROUP BY notebook_id");
+    while (live.next()) {
+        page.counts.push_back({live.number(0),static_cast<int>(live.number(1))});
+        page.total += static_cast<int>(live.number(1));
+    }
+    Statement trashed(db,"SELECT count(*) FROM notes WHERE deleted_utc IS NOT NULL");
+    if (trashed.next()) page.trashed = static_cast<int>(trashed.number(0));
+}
 }
 
 NoteId Store::organize(NoteId note, const LibraryChange& change) {
@@ -258,6 +316,20 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
     case Mutation::down: reorder(db_,note,false,change.kind == Mutation::up); break;
     case Mutation::bookUp:
     case Mutation::bookDown: reorder(db_,id,true,change.kind == Mutation::bookUp); break;
+    case Mutation::renameNote: {
+        validateSource(change.name);
+        Statement name(db_,"SELECT ?1");
+        name.bind(1,change.name);
+        name.next();
+        if (name.units(0).size() > 256) throw StoreError(StoreProblem::invalid);
+        // A new revision number makes any stale editor copy of the note fail its save as a conflict.
+        Statement write(db_,"UPDATE notes SET manual_title=NULLIF(?1,''),rev=rev+1 WHERE id=?2 AND deleted_utc IS NULL");
+        write.bind(1,change.name);
+        write.bind(2,note);
+        write.next();
+        if (!sqlite3_changes(db_)) throw StoreError(StoreProblem::conflict);
+        break;
+    }
     }
     transaction.commit();
     return id;
@@ -283,12 +355,14 @@ Page browse(const std::filesystem::path& directory, const LibraryQuery& query,
         if (query.scope != Scope::titles) search(db,query,page,1,progress);
         std::ranges::sort(page.hits,{},&Hit::cursor);
     }
-    const unsigned limit = query.text.empty() ? 50 : searchSize;
+    const unsigned limit = query.text.empty() ? pageSize(query) : searchSize;
     if (page.hits.size() > limit) {
         page.more = true;
         page.hits.resize(limit);
     }
     if (!query.text.empty() && query.mode != SearchMode::literal) snippets(db,query,page);
+    if (query.details) details(db,page);
+    if (query.counts) counts(db,page);
     return page;
 }
 }

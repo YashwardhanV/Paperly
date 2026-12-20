@@ -46,6 +46,8 @@ public:
     void mark(NoteId target, const Surface& paper, const EditorDocument& doc, TextRange range, bool highlight);
     void deviceLost();
     void simulateFailure(bool pressure);
+    // True when Full motion is in effect after Follow Windows, high contrast and remote sessions.
+    bool animated() const { return mode_ == MotionMode::full && !deviceLost_; }
 
 private:
     static LRESULT CALLBACK proc(HWND window, UINT msg, WPARAM w, LPARAM l);

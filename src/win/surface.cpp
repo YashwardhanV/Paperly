@@ -208,7 +208,9 @@ void Surface::project(HWND editor, const EditorDocument& doc, std::size_t first,
         const auto style = styles[i++];
         while (i <= last && styles[i] == style) ++i;
         if (fresh && style == BlockStyle{}) continue;
-        const int end = i == styles.size() ? -1 : doc.start(i) - 1;
+        // The run's last paragraph mark is part of it: Rich Edit draws a bullet with the mark's
+        // format, so leaving it out kept the previous theme's colours behind list bullets.
+        const int end = i == styles.size() ? -1 : doc.start(i);
         SendMessageW(editor, EM_SETSEL, begin, end);
         applyBlock(editor, *this, style);
     }

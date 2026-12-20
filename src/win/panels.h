@@ -36,6 +36,8 @@ public:
     void study(const EditorDocument& doc, bool headings);
     void margin(HWND editor, const EditorDocument& doc, bool visible, HFONT font);
     int marker(UINT id) const;
+    // chrome=new draws the markers as chips: true for a question.
+    bool markerQuestion(UINT id) const;
     void indicate(const EditorDocument& doc);
     void dismiss();
     bool searching() const;
@@ -43,10 +45,27 @@ public:
     bool inStudy() const;
     const Notebook* book(NoteId id) const;
     std::optional<Hit> selected() const;
+    // chrome=new: the selected row, selecting another, and appending the next 50 rows.
+    int chosen() const;
+    void choose(int index);
+    bool extend();
+    bool valid() const { return valid_; }
+    bool extending() const { return extending_; }
+    // chrome=new keeps snippets only near the visible rows: trim releases the others and
+    // refill reads a page of them again, through the same reader as extend.
+    void trim(std::size_t from, std::size_t to);
+    bool refill(std::size_t from);
     int mark() const;
     HWND item(UINT id) const { return GetDlgItem(owner_,id); }
 
     bool blocked{}, sidebar{true}, drawer{}, studying{}, showingOutline{};
+    // chrome=new hides the classic library controls and draws this model in
+    // LibraryView instead: the reader, query, page and selection stay here.
+    bool navigation{true};
+    // Pixels above the study panel, for chrome=new's title bar.
+    int top{};
+    // chrome=new: margin markers stay below this window (the library drawer) in z-order.
+    HWND above{};
     int left{}, right{};
     LibraryQuery query;
     Page page;
@@ -61,9 +80,17 @@ private:
     std::vector<Cursor> cursors_;
     std::vector<HWND> navigation_, study_;
     std::vector<int> marks_;
-    struct Marker { HWND button; int index{-1}; };
+    struct Marker { HWND button; int index{-1}; bool question{}; };
     std::vector<Marker> markers_;
-    bool updating_{}, valid_{};
+    bool updating_{}, valid_{}, extending_{}, refilling_{};
+    std::size_t refillAt_{};
+    // With navigation off (chrome=new) the hidden results listbox holds no rows: the selection lives here.
+    int cursor_{-1};
+    int current() const;
+    void setCurrent(int index);
+    void reserveFor(std::size_t incoming);
+    void follow(LibraryQuery next);
+    NoteId pageBook_{-2};
     std::mutex mutex_;
     std::condition_variable ready_;
     std::atomic_uint64_t serial_{};

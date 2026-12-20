@@ -76,6 +76,12 @@ def main():
             if config == "Release":
                 run(sys.executable, ROOT / "tests/library_ui.py", exe, evidence / "library", "benchmark")
             run(sys.executable, ROOT / "tests/motion_ui.py", exe, evidence / "motion")
+            # UI rebuild journeys: chrome=classic stays the default; these switch the profile to chrome=new.
+            run(sys.executable, ROOT / "tests/ui_foundations.py", exe, evidence / "ui-foundations")
+            ui = ["journey", "benchmark", "quick"] if config == "Release" else ["journey"]
+            run(sys.executable, ROOT / "tests/ui_palette.py", exe, evidence / "ui-palette", *ui)
+            run(sys.executable, ROOT / "tests/ui_library.py", exe, evidence / "ui-library", *ui[:2])
+            run(sys.executable, ROOT / "tests/ui_editor.py", exe, evidence / "ui-editor", *ui[:2])
             modes = ["surface", "session", "durability", "hotkey", "recovery", "large-note", "capture"]
             if qualify:
                 modes.append("performance")

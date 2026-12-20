@@ -73,6 +73,13 @@ void nameControl(HWND control, const wchar_t* name) {
     });
 }
 
+void nameChild(HWND control, LONG child, const wchar_t* name) {
+    withServices([&](IAccPropServices& properties) {
+        properties.SetHwndPropStr(control, OBJID_CLIENT, static_cast<DWORD>(child), PROPID_ACC_NAME, name);
+    });
+    NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, control, OBJID_CLIENT, child);
+}
+
 void setRole(HWND control, LONG role) { setNumber(control, PROPID_ACC_ROLE, role); }
 
 void setState(HWND control, DWORD state) { setNumber(control, PROPID_ACC_STATE, static_cast<LONG>(state)); }

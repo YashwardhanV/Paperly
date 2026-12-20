@@ -43,6 +43,9 @@ struct Theme {
     std::array<COLORREF, 4> inks{};
     // High contrast draws no rules (the token has no system colour).
     bool rules{true};
+    // chrome=new row and field states, mixed from the tokens. High contrast uses
+    // system colours: selected is Highlight, selectedInk is HighlightText.
+    COLORREF selected{}, selectedRing{}, selectedInk{}, card{}, cardRing{}, hover{}, field{}, fieldRing{};
 
     COLORREF operator[](Token token) const { return tokens[static_cast<std::size_t>(token)]; }
     bool dark() const { return scheme == Scheme::dark; }
@@ -59,6 +62,9 @@ int contrastIndex(Token token);
 bool highContrastActive();
 bool appsUseLightTheme();
 Scheme detectScheme(ThemeChoice choice);
+
+// first moved toward second by amount, 0 to 255.
+COLORREF mix(COLORREF first, COLORREF second, int amount);
 
 // WCAG 2.x contrast ratio between two colours, 1.0 to 21.0.
 double contrastRatio(COLORREF first, COLORREF second);

@@ -13,9 +13,12 @@ constexpr Key plain(WORD key) { return {0, key}; }
 bool whenConflict(const CommandState& s) { return s.conflict; }
 bool whenNestable(const CommandState& s) { return s.canNest; }
 bool whenNested(const CommandState& s) { return s.canUnnest; }
+bool whenInCode(const CommandState& s) { return s.inCode; }
 
 constexpr unsigned library = normalOnly;
 constexpr unsigned panel = normalOnly | contextual;
+constexpr unsigned modern = modernOnly;
+constexpr unsigned row = normalOnly | contextual | modernOnly;
 
 // Grouped by classic menu, in menu order. Menu structure, separators and
 // submenus are in the layouts below.
@@ -124,6 +127,47 @@ constexpr CommandInfo table[] = {
     {reattach, Menu::none, L"Reattach", L"Reattach question", L"", {}, panel, nullptr},
     {removeMark, Menu::none, L"Remove", L"Remove mark", L"", {}, panel, nullptr},
     {panelClose, Menu::none, L"Close", L"Close study panel", L"", {}, panel, nullptr},
+
+    // chrome=new only.
+    {paletteCommand, Menu::none, L"Search", L"Search notes and commands", L"palette go to jump open find quick",
+     {ctrl('K')}, modern, nullptr},
+    {commandPalette, Menu::none, L"Commands", L"Show all commands", L"palette menu actions", {ctrlShift('P')}, modern, nullptr},
+    {closeFind, Menu::none, L"Close", L"Close find bar", L"", {}, contextual | modern, nullptr},
+    {matchCase, Menu::none, L"Match case", L"Find: match case", L"", {}, contextual | modern, nullptr},
+    {rowOpen, Menu::none, L"&Open", L"Open note", L"", {}, row, nullptr},
+    {rowRename, Menu::none, L"&Rename", L"Rename note", L"", {}, row, nullptr},
+    {rowMove, Menu::none, L"&Move to...", L"Move note to notebook", L"", {}, row, nullptr},
+    {rowTrash, Menu::none, L"Move to &Trash", L"Move note to Trash", L"", {}, row, nullptr},
+    {rowRestore, Menu::none, L"&Restore", L"Restore note", L"", {}, row, nullptr},
+    {rowPurge, Menu::none, L"&Delete forever...", L"Delete note forever", L"", {}, row, nullptr},
+    {rowUp, Menu::none, L"Move &up", L"Move note up", L"", {}, row, nullptr},
+    {rowDown, Menu::none, L"Move &down", L"Move note down", L"", {}, row, nullptr},
+    {rowNewNote, Menu::none, L"&New note", L"New note in this notebook", L"", {}, row, nullptr},
+    {rowNewBook, Menu::none, L"New note&book...", L"Create notebook", L"", {}, row, nullptr},
+    {rowBookMenu, Menu::none, L"More", L"Notebook actions", L"", {}, row, nullptr},
+    {rowCopyTitle, Menu::none, L"&Copy title", L"Copy note title", L"", {}, row, nullptr},
+    {undoTrash, Menu::none, L"Undo", L"Undo move to Trash", L"", {}, row, nullptr},
+    {listDrawer, Menu::none, L"Notes", L"Show or hide the note list", L"", {}, row, nullptr},
+
+    // chrome=new U3: writing settings, paper styles, the toolbar menus and the selection bubble.
+    {toolbarCommand, Menu::none, L"Show format &toolbar", L"Show format toolbar", L"formatting buttons bar", {}, modern, nullptr},
+    {hideToolbarCommand, Menu::none, L"&Hide toolbar while typing", L"Hide toolbar while typing", L"formatting fade quiet",
+     {}, modern, nullptr},
+    {autoformatCommand, Menu::none, L"Format as you t&ype", L"Format as you type", L"markdown shortcuts autoformat slash",
+     {}, modern, nullptr},
+    {paperBase, Menu::none, L"&Notebook", L"Paper: Notebook", L"style handwriting ruled cursive", {}, modern, nullptr},
+    {paperBase + 1, Menu::none, L"&Clean", L"Paper: Clean", L"style plain segoe", {}, modern, nullptr},
+    {paperBase + 2, Menu::none, L"&Study", L"Paper: Study", L"style handwriting ruled wide margin", {}, modern, nullptr},
+    {paperBase + 3, Menu::none, L"N&ight", L"Paper: Night", L"style dark paper", {}, modern, nullptr},
+    {paperMenu, Menu::none, L"Paper style", L"Paper style menu", L"", {}, contextual | modern, nullptr},
+    {styleMenu, Menu::none, L"Paragraph style", L"Paragraph style menu", L"", {}, contextual | modern, nullptr},
+    {alignMenu, Menu::none, L"Alignment", L"Alignment menu", L"", {}, contextual | modern, nullptr},
+    {toolbarOverflow, Menu::none, L"More formatting", L"More formatting menu", L"", {}, contextual | modern, nullptr},
+    {bubbleCommand, Menu::none, L"Selection actions", L"Show selection actions", L"bubble format bold italic",
+     {ctrl(VK_OEM_PERIOD)}, modern, nullptr},
+    {copyMarkdown, Menu::none, L"Copy as &Markdown", L"Copy as Markdown", L"md clipboard ai chat", {}, modern, nullptr},
+    {copyCodeCommand, Menu::none, L"Copy code &block", L"Copy code block", L"clipboard snippet", {}, modern, whenInCode},
+    {dateCommand, Menu::none, L"Insert today's &date", L"Insert today's date", L"date today time stamp", {}, modern, nullptr},
 };
 
 // {id, none}: command. {0, none}: separator. {0, submenu}: submenu.
@@ -256,6 +300,7 @@ std::wstring menuText(const CommandInfo& command) {
 
 bool commandAvailable(const CommandInfo& command, const CommandState& state) {
     if ((command.flags & normalOnly) && state.quick) return false;
+    if ((command.flags & modernOnly) && !state.modern) return false;
     if ((command.flags & quickOnly) && !state.quick) return false;
     return !command.enabled || command.enabled(state);
 }
@@ -317,16 +362,73 @@ void enableCommands(HMENU menu, const CommandState& state) {
     }
 }
 
-std::vector<ACCEL> acceleratorKeys() {
+std::vector<ACCEL> acceleratorKeys(bool modern) {
     std::vector<ACCEL> keys;
-    for (const auto& command : table)
+    for (const auto& command : table) {
+        if ((command.flags & modernOnly) && !modern) continue;
         for (const auto key : command.keys)
             if (key) keys.push_back(ACCEL{static_cast<BYTE>(FVIRTKEY | key.modifiers), key.key, static_cast<WORD>(command.id)});
+    }
     return keys;
 }
 
-HACCEL createAccelerators() {
-    auto keys = acceleratorKeys();
+HACCEL createAccelerators(bool modern) {
+    auto keys = acceleratorKeys(modern);
     return CreateAcceleratorTableW(keys.data(), static_cast<int>(keys.size()));
+}
+
+namespace {
+std::wstring folded(std::wstring_view text) {
+    std::wstring value(text);
+    if (!value.empty()) CharLowerBuffW(value.data(), static_cast<DWORD>(value.size()));
+    return value;
+}
+
+bool wordStart(const std::wstring& text, std::size_t at) {
+    return at == 0 || !IsCharAlphaNumericW(text[at - 1]);
+}
+
+// 3: starts a title word. 2: inside the title. 1: in the keywords or shortcut. 0: absent.
+int score(const std::wstring& title, const std::wstring& extra, const std::wstring& word) {
+    int best = 0;
+    for (auto at = title.find(word); at != std::wstring::npos; at = title.find(word, at + 1)) {
+        best = std::max(best, wordStart(title, at) ? 3 : 2);
+        if (best == 3) break;
+    }
+    if (!best && extra.find(word) != std::wstring::npos) best = 1;
+    return best;
+}
+}
+
+std::vector<const CommandInfo*> matchCommands(std::wstring_view query, const CommandState& state) {
+    const auto needle = folded(query);
+    std::vector<std::wstring> words;
+    for (std::size_t i = needle.find_first_not_of(L" \t"); i != std::wstring::npos;) {
+        const auto end = needle.find_first_of(L" \t", i);
+        words.push_back(needle.substr(i, end == std::wstring::npos ? std::wstring::npos : end - i));
+        i = needle.find_first_not_of(L" \t", end);
+    }
+    std::vector<std::pair<int, const CommandInfo*>> ranked;
+    for (const auto& command : table) {
+        if ((command.flags & contextual) || !commandAvailable(command, state)) continue;
+        const auto title = folded(commandTitle(command));
+        auto extra = folded(command.keywords ? command.keywords : L"");
+        for (const auto key : command.keys) if (key) extra += L" " + folded(shortcutText(key));
+        int total = 0;
+        for (const auto& word : words) {
+            const int found = score(title, extra, word);
+            if (!found) { total = -1; break; }
+            total += found;
+        }
+        if (total < 0) continue;
+        if (!words.empty() && title == needle) total += 100;
+        else if (!words.empty() && title.starts_with(needle)) total += 10;
+        ranked.push_back({total, &command});
+    }
+    std::ranges::stable_sort(ranked, [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<const CommandInfo*> result;
+    result.reserve(ranked.size());
+    for (const auto& [rank, command] : ranked) result.push_back(command);
+    return result;
 }
 }

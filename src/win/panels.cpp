@@ -218,7 +218,7 @@ void Panels::layout(int width, int height, bool normal) {
     const auto dpi = GetDpiForWindow(owner_);
     auto d = [dpi](int n) { return MulDiv(n,dpi,96); };
     const bool showStudy = normal && studying;
-    const bool show = normal && (drawer || (sidebar && width >= d(720))) && (!showStudy || width >= d(1000));
+    const bool show = navigation && normal && (drawer || (sidebar && width >= d(720))) && (!showStudy || width >= d(1000));
     for (auto child : navigation_) ShowWindow(child,show ? SW_SHOWNA : SW_HIDE);
     for (auto child : study_) ShowWindow(child,showStudy ? SW_SHOWNA : SW_HIDE);
     auto place = [&](UINT id, int x, int y, int w, int h) { MoveWindow(item(id),x,y,w,h,TRUE); };
@@ -245,8 +245,8 @@ void Panels::layout(int width, int height, bool normal) {
     if (showStudy) {
         right = d(192);
         int x = width - right + d(6), w = right - d(14), half = (w-d(4))/2;
-        place(studyInfo,x,d(10),w,d(29));
-        place(marksList,x,d(44),w,height-d(120));
+        place(studyInfo,x,top+d(10),w,d(29));
+        place(marksList,x,top+d(44),w,height-top-d(120));
         place(gotoMark,x,height-d(70),half,d(29));
         place(reattach,x+half+d(4),height-d(70),half,d(29));
         place(removeMark,x,height-d(36),half,d(29));
@@ -292,18 +292,107 @@ void Panels::cancel() {
     completed_.reset();
     completedSerial_ = 0;
     valid_ = false;
+    extending_ = refilling_ = false;
+}
+
+bool Panels::extend() {
+    if (!owner_ || blocked || !valid_ || extending_ || refilling_ || !page.more || page.hits.empty() ||
+        !query.text.empty()) return false;
+    auto next = query;
+    next.after = page.hits.back().cursor;
+    next.limit = 50;
+    next.counts = false;
+    follow(std::move(next));
+    extending_ = true;
+    return true;
+}
+
+bool Panels::refill(std::size_t from) {
+    if (!owner_ || blocked || !valid_ || extending_ || refilling_ || from >= page.hits.size() ||
+        !query.text.empty() || !query.details) return false;
+    auto next = query;
+    next.after = from ? page.hits[from - 1].cursor : Cursor{};
+    next.limit = 50;
+    next.counts = false;
+    follow(std::move(next));
+    refilling_ = true;
+    refillAt_ = from;
+    return true;
+}
+
+void Panels::follow(LibraryQuery next) {
+    {
+        std::lock_guard lock(mutex_);
+        ++serial_;
+        pending_ = std::move(next);
+        completed_.reset();
+        completedSerial_ = 0;
+    }
+    if (!reader_.joinable()) reader_ = std::thread([this] { run(); });
+    ready_.notify_one();
+}
+
+void Panels::trim(std::size_t from, std::size_t to) {
+    if (navigation) return;
+    for (std::size_t i = 0; i < page.hits.size(); ++i) {
+        if (i >= from && i < to) continue;
+        auto& h = page.hits[i];
+        if (!h.detailed || h.snippet.empty()) continue;
+        std::u16string{}.swap(h.snippet);
+        h.detailed = false;
+    }
+}
+
+int Panels::current() const {
+    return navigation ? static_cast<int>(SendMessageW(item(resultsList),LB_GETCURSEL,0,0)) : cursor_;
+}
+
+void Panels::setCurrent(int index) {
+    if (navigation) SendMessageW(item(resultsList),LB_SETCURSEL,index,0);
+    else cursor_ = index;
+}
+
+// Grow the loaded rows no further than the place's known note count, so a list scrolled
+// to its end carries no spare capacity. Doubling past 10,000 rows would leave ~1.7 MiB unused.
+void Panels::reserveFor(std::size_t incoming) {
+    const auto need = page.hits.size() + incoming;
+    if (need <= page.hits.capacity()) return;
+    std::size_t known = 0;
+    if (query.notebook < 0) known = static_cast<std::size_t>(page.trashed);
+    else if (query.notebook == 0) known = static_cast<std::size_t>(page.total);
+    else for (const auto& [book, notes] : page.counts) if (book == query.notebook) known = static_cast<std::size_t>(notes);
+    auto target = std::max(need, page.hits.capacity() * 2);
+    if (known >= need) target = std::min(target, known);
+    page.hits.reserve(target);
+}
+
+int Panels::chosen() const {
+    const auto i = current();
+    return valid_ && i >= 0 && i < static_cast<int>(page.hits.size()) ? i : -1;
+}
+
+void Panels::choose(int index) {
+    if (!valid_ || index < 0 || index >= static_cast<int>(page.hits.size())) return;
+    setCurrent(index);
 }
 
 void Panels::info(const std::wstring& message) { SetWindowTextW(item(matchInfo),message.c_str()); }
 
 void Panels::refresh(bool reset) {
     if (!owner_) return;
+    if (!navigation) {
+        // Scrolling replaces paging: reload as many rows as are loaded, from the top.
+        const bool same = valid_ && pageBook_ == query.notebook;
+        query.limit = same ? static_cast<unsigned>(std::clamp<std::size_t>(page.hits.size(), 50, 1000)) : 50;
+        reset = true;
+    }
     cancel();
     if (reset) {
         cursors_.clear();
         query.after = {};
     }
     SendMessageW(item(resultsList),LB_RESETCONTENT,0,0);
+    cursor_ = -1;
     info(query.mode == SearchMode::literal && !query.text.empty() ? L"Scanning… Partial results" : L"Searching…");
     if (blocked) return;
     if (!reader_.joinable()) reader_ = std::thread([this] { run(); });
@@ -348,11 +437,49 @@ bool Panels::receive() {
         std::lock_guard lock(mutex_);
         if (!completedSerial_ || completedSerial_ != serial_) return false;
         completedSerial_ = 0;
-        if (completed_) page = std::move(*completed_);
-        else {
+        if (!completed_) {
+            extending_ = refilling_ = false;
             info(L"Search failed. Change the query to retry.");
             return false;
         }
+        if (extending_) {
+            // Append the next rows; the books, counts and selection stay.
+            extending_ = false;
+            auto list = item(resultsList);
+            if (navigation) for (const auto& h : completed_->hits) {
+                const std::wstring label = h.title.empty() ? L"Untitled" : fromUtf8(h.title);
+                SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            reserveFor(completed_->hits.size());
+            page.hits.insert(page.hits.end(),std::make_move_iterator(completed_->hits.begin()),
+                             std::make_move_iterator(completed_->hits.end()));
+            page.more = completed_->more;
+            completed_.reset();
+            return true;
+        }
+        if (refilling_) {
+            // Put the snippets back on the rows they came from. A row that moved since stops the
+            // merge; marking the rest done avoids asking again until the next refresh replaces them.
+            refilling_ = false;
+            auto at = refillAt_;
+            bool same = true;
+            for (auto& fresh : completed_->hits) {
+                if (at >= page.hits.size()) break;
+                auto& row = page.hits[at++];
+                same = same && row.note == fresh.note;
+                if (same) {
+                    row.snippet = std::move(fresh.snippet);
+                    row.edited = std::move(fresh.edited);
+                    row.ribbons = fresh.ribbons;
+                    row.questions = fresh.questions;
+                }
+                row.detailed = true;
+            }
+            completed_.reset();
+            return true;
+        }
+        page = std::move(*completed_);
+        pageBook_ = query.notebook;
     }
     populateBooks();
     if (query.notebook > 0 && !book(query.notebook)) {
@@ -363,14 +490,16 @@ bool Panels::receive() {
     SendMessageW(list,WM_SETREDRAW,FALSE,0);
     int i{}, index{};
     for (const auto& h : page.hits) {
-        std::wstring label = h.title.empty() ? L"Untitled" : fromUtf8(h.title);
-        if (query.notebook <= 0) label += L"  •  " + fromUtf8(h.book);
-        if (!h.excerpt.empty()) label += L"  —  " + wide(h.excerpt);
-        SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        if (navigation) {
+            std::wstring label = h.title.empty() ? L"Untitled" : fromUtf8(h.title);
+            if (query.notebook <= 0) label += L"  •  " + fromUtf8(h.book);
+            if (!h.excerpt.empty()) label += L"  —  " + wide(h.excerpt);
+            SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
         if (h.note == active && query.text.empty()) index = i;
         ++i;
     }
-    SendMessageW(list,LB_SETCURSEL,index,0);
+    setCurrent(page.hits.empty() ? -1 : index);
     SendMessageW(list,WM_SETREDRAW,TRUE,0);
     if (!left) ShowWindow(list,SW_HIDE);
     InvalidateRect(list,nullptr,TRUE);
@@ -389,7 +518,7 @@ bool Panels::selectActive() {
     if (!query.text.empty()) return true;
     for (std::size_t i = 0; i < page.hits.size(); ++i) {
         if (page.hits[i].note != active) continue;
-        SendMessageW(item(resultsList), LB_SETCURSEL, i, 0);
+        setCurrent(static_cast<int>(i));
         describe();
         return true;
     }
@@ -397,7 +526,7 @@ bool Panels::selectActive() {
 }
 
 std::optional<Hit> Panels::selected() const {
-    const auto i = static_cast<std::size_t>(SendMessageW(item(resultsList),LB_GETCURSEL,0,0));
+    const auto i = static_cast<std::size_t>(current());
     if (!valid_ || i >= page.hits.size()) return {};
     return page.hits[i];
 }
@@ -497,7 +626,10 @@ void Panels::margin(HWND editor, const EditorDocument& doc, bool visible, HFONT 
         RECT bounds{};
         GetWindowRect(editor,&bounds);
         MapWindowPoints(nullptr,owner_,reinterpret_cast<POINT*>(&bounds),2);
-        const auto side = MulDiv(20,GetDpiForWindow(owner_),96);
+        // chrome=new (U3) draws 28 DIP chips in the left margin; classic keeps its flat R and ? buttons.
+        const bool chips = !navigation;
+        const auto side = MulDiv(chips ? 28 : 20,GetDpiForWindow(owner_),96);
+        const auto gap = chips ? MulDiv(4,GetDpiForWindow(owner_),96) : 1;
         const auto top = topAnchor(editor);
         std::vector<LONG> rows;
         int index = -1;
@@ -510,18 +642,21 @@ void Panels::margin(HWND editor, const EditorDocument& doc, bool visible, HFONT 
                 std::ranges::any_of(rows,[&](LONG y){ return std::abs(y-pt.y) < side; })) continue;
             rows.push_back(pt.y);
             if (used == markers_.size()) {
-                const auto button = CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|BS_FLAT,
+                const auto button = CreateWindowExW(0,L"BUTTON",L"",WS_CHILD|(chips ? BS_OWNERDRAW : BS_FLAT)|
+                    (above ? WS_CLIPSIBLINGS : 0),
                     0,0,0,0,owner_,reinterpret_cast<HMENU>(firstMarker+used),GetModuleHandleW(nullptr),nullptr);
                 if (!button) break;
                 markers_.push_back({button});
             }
             auto& m = markers_[used++];
             m.index = index;
+            m.question = a.question;
             const auto label = (a.question ? L"Question " : L"Ribbon ") + fromUtf8(a.label);
             nameControl(m.button,label.c_str());
             SetWindowTextW(m.button,a.question ? L"?" : L"R");
             SendMessageW(m.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
-            SetWindowPos(m.button,HWND_TOP,bounds.left-side-1,bounds.top+pt.y,side,side,SWP_SHOWWINDOW|SWP_NOACTIVATE);
+            SetWindowPos(m.button,above ? above : HWND_TOP,bounds.left-side-gap,bounds.top+pt.y,side,side,SWP_SHOWWINDOW|SWP_NOACTIVATE);
+            if (chips) InvalidateRect(m.button,nullptr,FALSE);
         }
     }
     for (; used < markers_.size(); ++used) {
@@ -533,6 +668,10 @@ void Panels::margin(HWND editor, const EditorDocument& doc, bool visible, HFONT 
 int Panels::marker(UINT id) const {
     if (id < firstMarker || id-firstMarker >= markers_.size()) return -1;
     return markers_[id-firstMarker].index;
+}
+
+bool Panels::markerQuestion(UINT id) const {
+    return id >= firstMarker && id-firstMarker < markers_.size() && markers_[id-firstMarker].question;
 }
 
 void Panels::indicate(const EditorDocument& doc) {

@@ -143,12 +143,85 @@ void paging(const fs::path& path) {
     check(cancelled,"cancel scan");
 }
 
+// U1 and U2: search-as-you-type, note list details, counts, rename by id and purge.
+void listing(const fs::path& path) {
+    Store store(path);
+    const auto java = store.organize(0,{Mutation::create,0,"Java Notes"});
+    Note first{0,0,"one","Collections Framework\nLists, sets and maps share one hierarchy.\nIterators walk them.\n",
+               "Collections Framework"};
+    first.notebook = java;
+    first.annotations = {{0,false,"start"},{22,true,"Why a hierarchy?"},{30,true,"Which map?"}};
+    first = store.save(first,"a");
+    Note second{0,0,"two","Generics\nType parameters\n","Generics"};
+    second.notebook = java;
+    second = store.save(second,"b");
+    store.save(Note{0,0,"three","Inbox only\n","Inbox only"},"c");
+
+    // typing: a prefix match on the last word only.
+    check(browse(path,{java,"Collections Frame",SearchMode::typing,Scope::titles}).hits.size() == 1,"typing last word");
+    check(browse(path,{java,"Coll Framework",SearchMode::typing,Scope::titles}).hits.empty(),"typing earlier word whole");
+    check(browse(path,{java,"Type param",SearchMode::typing}).hits.size() == 1,"typing body");
+
+    LibraryQuery query{java};
+    query.details = query.counts = true;
+    auto page = browse(path,query);
+    check(page.hits.size() == 2 && page.hits[0].note == first.id,"listing order");
+    const auto& row = page.hits[0];
+    check(row.snippet.starts_with(u"Lists, sets and maps") && row.snippet.find(u"Iterators") != std::u16string::npos,
+          "snippet skips the title");
+    check(row.ribbons == 1 && row.questions == 2,"mark counts");
+    check(page.total == 3 && page.trashed == 0,"totals");
+    bool counted{};
+    for (const auto& [book,count] : page.counts) if (book == java) counted = count == 2;
+    check(counted,"notebook count");
+    // A checkpoint gives the row an edited time.
+    store.checkpoint(first.id);
+    check(browse(path,query).hits[0].edited.size() >= 16,"edited time");
+    Note longer{0,0,"four",std::string("Long\n") + std::string(4000,'x') + "\n","Long"};
+    longer.notebook = java;
+    longer = store.save(longer,"d");
+    page = browse(path,query);
+    check(page.hits.back().snippet.size() == 141 && page.hits.back().snippet.ends_with(u"…"),"snippet bound");
+    // Rows are moved into the list, so a snippet must not keep a long block's buffer alive.
+    check(page.hits.back().snippet.capacity() < 512,"snippet capacity bound");
+
+    // limit pages titles beyond the default 50.
+    LibraryQuery few{java};
+    few.limit = 2;
+    page = browse(path,few);
+    check(page.hits.size() == 2 && page.more,"limit");
+
+    // renameNote changes the title, its index and the revision; an empty name clears it.
+    store.organize(second.id,{Mutation::renameNote,0,"Type safety"});
+    auto renamed = store.load(second.id).value();
+    check(renamed.manualTitle == "Type safety" && renamed.revision == second.revision + 1,"rename note");
+    check(browse(path,{java,"safety",SearchMode::words,Scope::titles}).hits.size() == 1,"rename reindex");
+    bool stale{};
+    try { store.save(second,"e"); } catch (const StoreError& e) { stale = e.problem == StoreProblem::conflict; }
+    check(stale,"rename makes old copies conflict");
+    store.organize(second.id,{Mutation::renameNote,0,""});
+    check(store.load(second.id)->manualTitle.empty(),"rename clears");
+
+    // purge removes one note from Trash and nothing else.
+    bool live{};
+    try { store.purge(first.id); } catch (const StoreError&) { live = true; }
+    check(live,"purge needs Trash");
+    store.trash(first.id,true);
+    store.trash(second.id,true);
+    query.notebook = -1;
+    check(browse(path,query).trashed == 2,"trashed count");
+    store.purge(first.id);
+    page = browse(path,{-1});
+    check(page.hits.size() == 1 && page.hits[0].note == second.id && !store.load(first.id),"purge one");
+}
+
 int main() {
     const auto path = fs::temp_directory_path()/("paperly-library-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     try {
         navigation(path);
         paging(path/"pages");
+        listing(path/"listing");
         fs::remove_all(path);
         std::cout << "Library navigation, annotations, search and paging passed\n";
     } catch (const std::exception& e) {

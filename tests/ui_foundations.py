@@ -1,5 +1,5 @@
 """U0 journey: chrome=classic keeps the Phase 8 menus and colours; chrome=new takes
-the token colours; both follow theme changes live. Synthetic data.
+the token colours and, from U1, has no menu bar; both follow theme changes live. Synthetic data.
 
 Runs on a separate desktop of the interactive window station: PrintWindow with
 PW_RENDERFULLCONTENT reads real pixels there, and fails on a private station."""
@@ -47,7 +47,7 @@ def rgb(colorref):
     return ((colorref & 0xFF) << 16) | (colorref & 0xFF00) | ((colorref >> 16) & 0xFF)
 
 
-def printed_pixel(control, x_from_right, y):
+def printed_pixel(control, x_from_right, y, from_left=False):
     """Asks the control to paint itself into a bitmap and reads one pixel."""
     area = W.RECT()
     client_rect(control, C.byref(area))
@@ -58,15 +58,17 @@ def printed_pixel(control, x_from_right, y):
     old = select(dc, bitmap)
     try:
         assert print_window(control, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT), "PrintWindow"
-        return rgb(get_pixel(dc, area.right - x_from_right, y))
+        return rgb(get_pixel(dc, x_from_right if from_left else area.right - x_from_right, y))
     finally:
         select(dc, old)
         delete_object(bitmap)
         delete_dc(dc)
 
 
-def colours(frame):
-    return printed_pixel(get_item(frame, TITLE), 3, 3), printed_pixel(get_item(frame, EDITOR), 6, 6)
+def colours(frame, style="classic"):
+    # chrome=new paints its own title bar (U1), left of the app icon; classic paints behind the title.
+    chrome = printed_pixel(frame, 4, 4, True) if style == "new" else printed_pixel(get_item(frame, TITLE), 3, 3)
+    return chrome, printed_pixel(get_item(frame, EDITOR), 6, 6)
 
 
 def menus(frame):
@@ -95,12 +97,16 @@ def journey(h, style, results):
     frame = h.frame(app)
     state(frame, "New note")
     bar, titles = menus(frame)
-    assert titles == CLASSIC_MENUS, f"{style}: menus {titles}"
+    if style == "new":
+        assert not bar, f"new: no menu bar from U1, found {titles}"
+    else:
+        assert titles == CLASSIC_MENUS, f"{style}: menus {titles}"
     seen = {}
     for scheme, command in (("light", LIGHT_THEME), ("dark", DARK_THEME), ("light", LIGHT_THEME)):
         send(frame, WM_COMMAND, command, 0)
-        assert get_menu_state(bar, command, 0) & MF_CHECKED, f"{style}: {scheme} is checked"
-        chrome, paper = colours(frame)
+        if bar:
+            assert get_menu_state(bar, command, 0) & MF_CHECKED, f"{style}: {scheme} is checked"
+        chrome, paper = colours(frame, style)
         expected = EXPECTED[(style, scheme)]
         assert (chrome, paper) == expected, (f"{style} {scheme}: chrome {chrome:06X} paper {paper:06X}, "
                                              f"expected {expected[0]:06X} {expected[1]:06X}")
@@ -109,11 +115,11 @@ def journey(h, style, results):
     send(frame, WM_COMMAND, SYSTEM_THEME, 0)
     send(frame, WM_SETTINGCHANGE, 0, 0)
     scheme = "light" if system_light() else "dark"
-    assert colours(frame) == EXPECTED[(style, scheme)], f"{style}: follows the system ({scheme})"
+    assert colours(frame, style) == EXPECTED[(style, scheme)], f"{style}: follows the system ({scheme})"
     seen["system"] = scheme
     h.close(app, frame)
     results[style] = seen
-    print(f"chrome={style}: menus unchanged, light {seen['light']}, dark {seen['dark']}, follows system ({scheme})")
+    print(f"chrome={style}: {'no menu bar' if style == 'new' else 'menus unchanged'}, light {seen['light']}, dark {seen['dark']}, follows system ({scheme})")
 
 
 def main():

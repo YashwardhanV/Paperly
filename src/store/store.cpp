@@ -84,6 +84,12 @@ Note Store::restoreVersion(NoteId note, std::int64_t revisionId, const std::stri
 
 void Store::trash(NoteId note, bool trashed) { setTrashed(db_, note, trashed); }
 void Store::emptyTrash() { purgeTrash(db_, true); }
+void Store::purge(NoteId note) {
+    sql::Statement remove(db_, "DELETE FROM notes WHERE id=? AND deleted_utc IS NOT NULL");
+    remove.bind(1, note);
+    remove.next();
+    if (sqlite3_changes(db_) != 1) throw StoreError(StoreProblem::conflict);
+}
 void Store::backup(const std::filesystem::path& destination) { backupLibraryFile(db_, utf8Path(destination)); }
 
 void Store::restore(const std::filesystem::path& directory, const std::filesystem::path& source) {

@@ -11,6 +11,17 @@
 #include "worker.h"
 #include "panels.h"
 #include "motion.h"
+#include "findbar.h"
+#include "library_view.h"
+#include "palette.h"
+#include "reader.h"
+#include "toast.h"
+#include "ui.h"
+#include "uia.h"
+#include "bubble.h"
+#include "formatbar.h"
+#include "shortcuts.h"
+#include "slash.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -19,6 +30,7 @@
 #include <oleacc.h>
 #include <richedit.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <chrono>
@@ -41,6 +53,17 @@ constexpr UINT motionTest = WM_APP + 15;
 constexpr UINT probeMessage = WM_APP + 20;
 constexpr UINT probeId = 104;
 constexpr wchar_t probeClass[] = L"Paperly.CanvasProbe";
+// chrome=new: the ⋯ menu button in the page header, and the title bar height in DIP.
+constexpr UINT overflowId = 105;
+constexpr int titleBand = 44, captionWidth = 46;
+// chrome=new U3: the format toolbar is made after the first paint, and code chips follow the
+// visible code blocks. Saving stays quiet for 400 ms; the toolbar hides after 2 s of typing.
+constexpr UINT codeMessage = WM_APP + 31;
+// The toolbar is made on a timer started once the editor takes input: WM_TIMER comes after any
+// pending WM_PAINT, so the first frame never waits for it, and it still fires where no paint arrives.
+constexpr UINT_PTR quietTimer = 2, chromeTimer = 3;
+constexpr int toolbarBand = 46, quietDelay = 400, concealAfter = 2000, typingPause = 1500;
+constexpr UINT codeChipBase = 800, codeChipLimit = 32;
 constexpr wchar_t recoveredCopyStatus[] = L"Copy saved. Inbox still needs attention.";
 
 using Clock = std::chrono::steady_clock;
@@ -113,8 +136,9 @@ public:
             if (studyMenu_) DestroyMenu(studyMenu_);
             if (organizeMenu_) DestroyMenu(organizeMenu_);
         }
-        if (focus_ && bar_) DestroyMenu(bar_);
+        if ((focus_ || modern()) && bar_) DestroyMenu(bar_);
         if (brush_) DeleteObject(brush_);
+        if (paperBrush_) DeleteObject(paperBrush_);
         if (probeCanvas_) probeCanvas_->release();
         shutdownRenderers();
         if (richEdit_) FreeLibrary(richEdit_);
@@ -123,7 +147,7 @@ public:
     int run(int show) {
         richEdit_ = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!richEdit_) throw std::runtime_error("Windows Rich Edit is unavailable");
-        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+        INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&controls);
         WNDCLASSEXW frame{};
         frame.cbSize = sizeof(frame);
@@ -136,6 +160,9 @@ public:
         preferences_ = dataDirectory(profile_) / "writing.ini";
         themeChoice_ = std::clamp<UINT>(preference(L"theme", systemTheme), systemTheme, darkTheme);
         chrome_ = chromeStyle();
+        toolbarOn_ = preference(L"toolbar", 1) != 0;
+        hideTyping_ = preference(L"hideToolbar", 1) != 0;
+        autoformat_ = preference(L"autoformat", 1) != 0;
         if (!profile_.empty()) {
             Renderer renderer{};
             if (parseRenderer(environment(L"PAPERLY_RENDERER"), renderer)) preferRenderer(renderer);
@@ -163,7 +190,7 @@ public:
         } else {
             load(0);
         }
-        const auto accelerators = createAccelerators();
+        const auto accelerators = createAccelerators(modern());
         MSG message{};
         for (;;) {
             if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
@@ -174,6 +201,13 @@ public:
             motion_.input(message.message);
             if (export_.keyboard(message)) continue;
             if (findWindow_ && IsDialogMessageW(findWindow_, &message)) continue;
+            if (modern() && message.message == WM_SYSKEYDOWN) {
+                if (message.wParam == VK_MENU && formatBar_.concealed()) {
+                    revealToolbar();
+                    altReveal_ = true;
+                } else if (message.wParam != VK_MENU) altReveal_ = false;
+            }
+            if (modern() && modernKeys(message)) continue;
             if (panels_.keyboard(message)) continue;
             if (panels_.searching() && message.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
                 (message.wParam == 'C' || message.wParam == 'V' || message.wParam == 'X' ||
@@ -246,6 +280,7 @@ private:
                     self.surface_.draw(window, self.document_);
                     self.motion_.paintMarker();
                     self.updateMargin();
+                    if (self.modern()) self.queueCode(false);
                 }
                 if (self.typingPaint_) { self.typingPaint_ = false; self.trace_.mark("TypedPaint"); }
                 return result;
@@ -257,6 +292,7 @@ private:
                 }
                 [[fallthrough]];
             case WM_VSCROLL: {
+                if (self.modern()) self.closePopups();
                 self.trace_.mark("ScrollBegin");
                 const auto result = DefSubclassProc(window, message, wParam, lParam);
                 InvalidateRect(window, nullptr, FALSE);
@@ -271,16 +307,47 @@ private:
             case EM_UNDO: return self.historyStep(false);
             case EM_REDO: return self.historyStep(true);
             case WM_LBUTTONDOWN: self.inlineMask_ = 0; self.document_.breakTyping(); break;
+            case WM_LBUTTONUP:
+                if (self.modern()) {
+                    const auto result = DefSubclassProc(window, message, wParam, lParam);
+                    self.mouseSelection();
+                    return result;
+                }
+                break;
+            case WM_MOUSEMOVE:
+                if (self.modern()) {
+                    POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                    ClientToScreen(window, &at);
+                    self.pointerMoved(at);
+                    self.hovered(lParam);
+                }
+                break;
+            case WM_KILLFOCUS:
+                if (self.modern()) self.closePopups();
+                break;
             case WM_KEYDOWN:
+                self.swallowChar_ = 0;
+                if (self.modern() && self.popupKey(wParam)) return 0;
+                if (self.modern() && wParam == VK_RETURN && self.fence()) {
+                    // The Enter already translated into a WM_CHAR must not add a line.
+                    self.swallowChar_ = VK_RETURN;
+                    return 0;
+                }
                 if (wParam >= VK_PRIOR && wParam <= VK_DOWN) {
                     self.inlineMask_ = 0;
                     self.document_.breakTyping();
+                }
+                if (wParam == VK_RETURN && self.modern() && self.headingEnd()) {
+                    const auto result = self.nativeEdit(window, message, wParam, lParam);
+                    self.plainAfterHeading();
+                    return result;
                 }
                 if (wParam == VK_DELETE || wParam == VK_BACK || wParam == VK_RETURN) {
                     return self.nativeEdit(window, message, wParam, lParam);
                 }
                 break;
             case WM_CHAR:
+                if (std::exchange(self.swallowChar_, 0) == wParam && wParam == VK_RETURN) return 0;
                 if (wParam >= 32 && !self.replacing_) {
                     self.typingPaint_ = true;
                     self.trace_.mark("TypedInput");
@@ -308,7 +375,9 @@ private:
                     return 0;
                 }
                 {
+                    if (self.modern()) self.bubble_.hide();
                     const auto result = self.nativeEdit(window, message, wParam, lParam);
+                    if (self.modern()) self.typed(wParam);
                     if (wParam >= 32 && !self.replacing_) self.trace_.mark("TypedDispatchEnd");
                     return result;
                 }
@@ -316,6 +385,7 @@ private:
             case WM_SETTEXT:
                 return self.nativeEdit(window, message, wParam, lParam);
             case WM_IME_STARTCOMPOSITION:
+                if (self.modern()) self.closePopups();
                 self.document_.breakTyping();
                 self.compositionSelection_ = self.selection();
                 self.composing_ = true;
@@ -346,6 +416,9 @@ private:
                 findMatch((find_.Flags & FR_DOWN) != 0);
             }
             return 0;
+        }
+        if (modern()) {
+            if (const auto handled = modernMessage(message, wParam, lParam)) return *handled;
         }
         switch (message) {
         case WM_CREATE: createControls(); return 0;
@@ -498,7 +571,7 @@ private:
         motionMenu_ = menus.motion;
         formatMenu_ = menus.format;
         CheckMenuRadioItem(viewMenu_, systemTheme, darkTheme, themeChoice_, MF_BYCOMMAND);
-        SetMenu(window_, bar_);
+        if (!modern()) SetMenu(window_, bar_);
 
         title_ = control(L"STATIC", L"Inbox", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, titleId);
         status_ = control(L"STATIC", L"", SS_LEFT, statusId);
@@ -518,8 +591,9 @@ private:
         SendMessageW(editor_, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE, 0);
         SendMessageW(editor_, EM_SETUNDOLIMIT, 0, 0);
         SendMessageW(editor_, EM_EXLIMITTEXT, 0, editorLimit);
-        SendMessageW(editor_, EM_SETEVENTMASK, 0, ENM_CHANGE);
+        SendMessageW(editor_, EM_SETEVENTMASK, 0, modern() ? ENM_CHANGE | ENM_SELCHANGE : ENM_CHANGE);
         SetWindowSubclass(editor_, editorProc, 1, reinterpret_cast<DWORD_PTR>(this));
+        if (modern()) createChrome();
         note_.draft = newToken();
         document_.reset();
         setMode();
@@ -569,6 +643,11 @@ private:
         write(L"Editor", L"theme", themeChoice_);
         write(L"Editor", L"motion", static_cast<int>(motionMode_));
         write(L"Editor", L"zoom", surface_.zoom);
+        if (modern()) {
+            write(L"Editor", L"toolbar", toolbarOn_);
+            write(L"Editor", L"hideToolbar", hideTyping_);
+            write(L"Editor", L"autoformat", autoformat_);
+        }
         WINDOWPLACEMENT placement{};
         placement.length = sizeof(placement);
         if (!GetWindowPlacement(window_, &placement)) return;
@@ -600,6 +679,12 @@ private:
         }
         SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(headingFont_), TRUE);
         panels_.font(font_);
+        if (modern()) {
+            chromeFonts_.create(GetDpiForWindow(window_));
+            SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(chromeFonts_.heading), TRUE);
+            SendMessageW(status_, WM_SETFONT, reinterpret_cast<WPARAM>(chromeFonts_.meta), TRUE);
+            restyleChrome();
+        }
         if (old) DeleteObject(old);
         if (oldHeading) DeleteObject(oldHeading);
     }
@@ -616,6 +701,15 @@ private:
         SendMessageW(editor_, EM_SETBKGNDCOLOR, 0, surface_.paper);
         if (apply) project();
         updateMenus();
+        if (modern()) {
+            restyleChrome();
+            formatBar_.paper(paperLabel());
+            const bool study = paperPreset() == 2;
+            if (study != studyLayout_) {
+                studyLayout_ = study;
+                layout();
+            }
+        }
         InvalidateRect(window_, nullptr, TRUE);
         if (probe_) InvalidateRect(probe_, nullptr, FALSE);
     }
@@ -633,6 +727,9 @@ private:
             const auto style = currentStyle();
             state.canNest = style.role == Role::list && style.depth < 6;
             state.canUnnest = style.depth != 0;
+            state.inCode = style.role == Role::code;
+            const auto range = selection();
+            state.selection = range.start != range.end;
         }
         return state;
     }
@@ -672,6 +769,19 @@ private:
                   document_.marked(range, static_cast<SpanKind>(i)));
         }
         enableCommands(formatMenu_, commandState());
+        if (paperPopup_) {
+            const int preset = paperPreset();
+            for (UINT i = 0; i < 4; ++i) CheckMenuItem(paperPopup_, paperBase + i, MF_BYCOMMAND | MF_UNCHECKED);
+            if (preset >= 0)
+                CheckMenuRadioItem(paperPopup_, paperBase, paperBase + 3, paperBase + static_cast<UINT>(preset), MF_BYCOMMAND);
+            CheckMenuRadioItem(inkPopup_, inkBase, inkBase + 3, inkBase + static_cast<UINT>(value.ink), MF_BYCOMMAND);
+            check(paperPopup_, inheritCommand, !appearance_);
+            ModifyMenuW(paperPopup_, personalFont, MF_BYCOMMAND | MF_STRING | (value.face == Face::personal ? MF_CHECKED : 0),
+                        personalFont, surface_.substituted ? L"Custom &font... (missing, using Segoe UI)" : L"Custom &font...");
+            check(viewMenu_, toolbarCommand, toolbarOn_);
+            check(viewMenu_, hideToolbarCommand, hideTyping_);
+            check(viewMenu_, autoformatCommand, autoformat_);
+        }
     }
 
     void toggleFocus() {
@@ -680,8 +790,10 @@ private:
         if (!focus_) motion_.chrome(Effect::focus, note_.id, 0, brush_, false);
         focusLayout_ = true;
         focus_ = !focus_;
-        SetMenu(window_, focus_ ? nullptr : bar_);
-        DrawMenuBar(window_);
+        if (!modern()) {
+            SetMenu(window_, focus_ ? nullptr : bar_);
+            DrawMenuBar(window_);
+        }
         layout();
         restoreAnchor(editor_, anchor);
         SetFocus(editor_);
@@ -706,6 +818,10 @@ private:
     void layout() {
         if (!editor_) return;
         if (errorButtons_) panels_.studying = panels_.drawer = false;
+        if (modern()) {
+            layoutModern();
+            return;
+        }
         RECT area{};
         GetClientRect(window_, &area);
         const int height = area.bottom;
@@ -750,14 +866,814 @@ private:
         if (probe_) SetWindowPos(probe_, HWND_TOP, 0, std::max(0, height - dip(124)), dip(360), dip(124), SWP_NOACTIVATE);
     }
 
-    void status(const wchar_t* value) const {
+    // ---- chrome=new (U1, U2) ----------------------------------------------------------------
+    bool modern() const { return chrome_ == ChromeStyle::modern; }
+
+    void createChrome() {
+        chromeFonts_.create(GetDpiForWindow(window_));
+        panels_.navigation = false;
+        panels_.query.details = panels_.query.counts = true;
+        searchPill_.create(window_, paletteCommand, ButtonLook::pill, L"Search notes, notebooks and commands", Icon::search,
+                           L"Search notes, notebooks and commands", L"Ctrl K");
+        overflow_.create(window_, overflowId, ButtonLook::icon, L"More commands", Icon::more, {}, L"Alt");
+        formatLook_.adopt(moreButton_, ButtonLook::quiet);
+        studyLook_.adopt(studyButton_, ButtonLook::quiet);
+        doneLook_.adopt(done_, ButtonLook::primary, Icon::check, L"Ctrl+Enter");
+        retryLook_.adopt(retry_, ButtonLook::quiet);
+        copyLook_.adopt(copyFile_, ButtonLook::quiet);
+        findBar_.create(window_, theme_, chromeFonts_, FindBar::Host{
+            [this](bool forward, bool typing) { findFromBar(forward, typing); },
+            [this] {
+                layout();
+                if (IsWindowVisible(editor_)) SetFocus(editor_);
+            }});
+        toast_.create(window_, theme_, chromeFonts_);
+        buildPaperMenu();
+        // The library and the palette are made when first needed, so Quick Note starts as fast as classic.
+        ShowWindow(searchPill_.handle(), SW_SHOWNA);
+        ShowWindow(overflow_.handle(), SW_SHOWNA);
+    }
+
+    void ensureLibrary() {
+        if (library_.handle() || quick_) return;
+        library_.create(window_, panels_, theme_, chromeFonts_, LibraryView::Host{
+            [this](UINT id) { command(id); },
+            [this](const char* mark) { trace_.mark(mark); }});
+        panels_.above = library_.handle();
+        library_.update();
+    }
+
+    void ensurePalette() {
+        if (palette_.created()) return;
+        reader_.start(window_, preferences_.parent_path());
+        palette_.create(window_, reader_, theme_, chromeFonts_, Palette::Host{
+            [this](const Hit& hit) { openFromPalette(hit); },
+            [this](UINT id) { command(id); },
+            [this](NoteId id) { openNotebook(id); },
+            [this] {
+                auto state = commandState();
+                state.modern = true;
+                return state;
+            },
+            [this](const char* mark) { trace_.mark(mark); },
+            [this] { paletteClosed(); }});
+    }
+
+    void restyleChrome() {
+        if (paperBrush_) DeleteObject(paperBrush_);
+        paperBrush_ = CreateSolidBrush(surface_.paper);
+        library_.restyle();
+        palette_.restyle();
+        findBar_.restyle();
+        toast_.restyle();
+        formatBar_.restyle();
+        bubble_.restyle();
+        slash_.restyle();
+        chipCanvas_.release();
+        for (const auto& chip : codeChips_) InvalidateRect(chip.button, nullptr, FALSE);
+        for (UINT id = firstMarker; id < firstMarker + 128; ++id)
+            if (const auto marker = GetDlgItem(window_, static_cast<int>(id))) InvalidateRect(marker, nullptr, FALSE);
+        for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_})
+            if (button->handle()) InvalidateRect(button->handle(), nullptr, FALSE);
+    }
+
+    RECT captionButton(int index) const {
+        RECT client{};
+        GetClientRect(window_, &client);
+        const int x = client.right - (3 - index) * dip(captionWidth);
+        return {x, 0, x + dip(captionWidth), dip(titleBand)};
+    }
+
+    int frameThickness() const {
+        const auto dpi = GetDpiForWindow(window_);
+        return GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    }
+
+    void invalidateTitle() {
+        RECT client{};
+        GetClientRect(window_, &client);
+        client.bottom = dip(titleBand);
+        InvalidateRect(window_, &client, FALSE);
+    }
+
+    std::optional<LRESULT> modernMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+        switch (message) {
+        case WM_NCCALCSIZE: {
+            if (!wParam) return std::nullopt;
+            // Keep the side and bottom borders; the client area takes the caption.
+            auto& sizes = *reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
+            const auto top = sizes.rgrc[0].top;
+            DefWindowProcW(window_, message, wParam, lParam);
+            sizes.rgrc[0].top = top + (IsZoomed(window_) ? frameThickness() : 0);
+            return 0;
+        }
+        case WM_NCHITTEST: {
+            const auto hit = DefWindowProcW(window_, message, wParam, lParam);
+            if (hit != HTCLIENT) return hit;
+            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(window_, &at);
+            if (!IsZoomed(window_) && at.y >= 0 && at.y < frameThickness()) return HTTOP;
+            if (at.y >= dip(titleBand)) return HTCLIENT;
+            constexpr LRESULT codes[]{HTMINBUTTON, HTMAXBUTTON, HTCLOSE};
+            for (int i = 0; i < 3; ++i) {
+                const auto box = captionButton(i);
+                if (PtInRect(&box, at)) return codes[i];
+            }
+            return HTCAPTION;
+        }
+        case WM_NCMOUSEMOVE: {
+            pointerMoved({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
+            const int hot = wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE ? static_cast<int>(wParam) : 0;
+            if (hot != captionHot_) {
+                captionHot_ = hot;
+                if (!hot) captionDown_ = 0;
+                invalidateTitle();
+            }
+            if (!ncTracking_) {
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE | TME_NONCLIENT, window_, 0};
+                ncTracking_ = TrackMouseEvent(&track) != FALSE;
+            }
+            if (hot) return 0;
+            return std::nullopt;
+        }
+        case WM_NCMOUSELEAVE:
+            ncTracking_ = false;
+            if (captionHot_ || captionDown_) {
+                captionHot_ = captionDown_ = 0;
+                invalidateTitle();
+            }
+            return 0;
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE) {
+                captionDown_ = static_cast<int>(wParam);
+                invalidateTitle();
+                return 0;
+            }
+            return std::nullopt;
+        case WM_NCLBUTTONUP:
+            if (wParam == HTMINBUTTON || wParam == HTMAXBUTTON || wParam == HTCLOSE) {
+                const bool pressed = captionDown_ == static_cast<int>(wParam);
+                captionDown_ = 0;
+                invalidateTitle();
+                if (!pressed) return 0;
+                const WPARAM command = wParam == HTCLOSE ? SC_CLOSE : wParam == HTMINBUTTON ? SC_MINIMIZE :
+                                       IsZoomed(window_) ? SC_RESTORE : SC_MAXIMIZE;
+                PostMessageW(window_, WM_SYSCOMMAND, command, 0);
+                return 0;
+            }
+            return std::nullopt;
+        case WM_NCACTIVATE:
+            active_ = wParam != FALSE;
+            invalidateTitle();
+            return DefWindowProcW(window_, message, wParam, -1);
+        case WM_SYSCOMMAND:
+            // Alt or F10 alone: there is no menu bar, so open the command list. An Alt press that
+            // brought back a hidden toolbar does only that.
+            if ((wParam & 0xFFF0) == SC_KEYMENU && lParam == 0) {
+                if (std::exchange(altReveal_, false)) return 0;
+                command(commandPalette);
+                return 0;
+            }
+            return std::nullopt;
+        case codeMessage: updateCodeChips(); return 0;
+        case WM_NOTIFY: {
+            const auto& header = *reinterpret_cast<const NMHDR*>(lParam);
+            if (header.hwndFrom == editor_ && header.code == EN_SELCHANGE) selectionChanged();
+            return std::nullopt;
+        }
+        case WM_TIMER:
+            if (wParam == chromeTimer) {
+                KillTimer(window_, chromeTimer);
+                if (toolbarOn_) ensureFormatBar();
+                return 0;
+            }
+            if (wParam != quietTimer) return std::nullopt;
+            KillTimer(window_, quietTimer);
+            quietArmed_ = false;
+            if (!errorButtons_ && (session_.dirty() || failedSave_)) status(L"Saving\u2026", false);
+            return 0;
+        case WM_MOUSEMOVE: {
+            POINT at{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ClientToScreen(window_, &at);
+            pointerMoved(at);
+            if (hoverBlock_ != SIZE_MAX) {
+                hoverBlock_ = SIZE_MAX;
+                queueCode(true);
+            }
+            break;
+        }
+        case WM_ACTIVATE:
+            if (LOWORD(wParam) == WA_INACTIVE) closePopups();
+            return std::nullopt;
+        case WM_MOVE:
+        case WM_SIZE:
+        case WM_ENTERSIZEMOVE:
+            closePopups();
+            return std::nullopt;
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            const auto dc = BeginPaint(window_, &paint);
+            RECT client{};
+            GetClientRect(window_, &client);
+            if (brush_) FillRect(dc, &paint.rcPaint, brush_);
+            RECT page{pageLeft_, dip(titleBand), client.right, client.bottom};
+            RECT dirty{};
+            if (paperBrush_ && IntersectRect(&dirty, &page, &paint.rcPaint)) FillRect(dc, &dirty, paperBrush_);
+            if (marginRule_.right > marginRule_.left && IntersectRect(&dirty, &marginRule_, &paint.rcPaint)) {
+                SetDCBrushColor(dc, mix(theme_[Token::rule], theme_[Token::ink], 40));
+                FillRect(dc, &dirty, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            }
+            if (paint.rcPaint.top < dip(titleBand)) paintTitle(dc);
+            EndPaint(window_, &paint);
+            if (!painted_) {
+                painted_ = true;
+                trace_.mark("ShellPainted");
+            }
+            return 0;
+        }
+        case WM_CTLCOLORSTATIC: {
+            const auto dc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(dc, TRANSPARENT);
+            SetBkColor(dc, surface_.paper);
+            SetTextColor(dc, reinterpret_cast<HWND>(lParam) == title_ ? ink_ : theme_[Token::inkSecondary]);
+            return reinterpret_cast<LRESULT>(paperBrush_ ? paperBrush_ : brush_);
+        }
+        case WM_CTLCOLORBTN:
+            return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lParam) == searchPill_.handle() || !paperBrush_ ?
+                                             brush_ : paperBrush_);
+        case WM_DRAWITEM: {
+            const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
+            for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_})
+                if (button->draw(item, theme_, chromeFonts_)) return TRUE;
+            if (item.CtlID >= firstMarker && item.CtlID < firstMarker + 128) {
+                drawMarginChip(item, theme_, chromeFonts_, panels_.markerQuestion(item.CtlID), chipCanvas_);
+                return TRUE;
+            }
+            if (item.CtlID >= codeChipBase && item.CtlID - codeChipBase < codeChips_.size()) {
+                drawCodeChip(item, theme_, chromeFonts_, codeChips_[item.CtlID - codeChipBase].language, chipCanvas_);
+                return TRUE;
+            }
+            return std::nullopt;
+        }
+        case readerMessage:
+            if (wParam == static_cast<WPARAM>(Channel::palette)) palette_.receive(static_cast<std::uint64_t>(lParam));
+            return 0;
+        case pageMessage:
+            if (panels_.receive()) {
+                trace_.mark("LibraryPageApplied");
+                library_.update();
+                palette_.notebooks(panels_.page.books);
+            }
+            return 0;
+        case WM_DPICHANGED:
+            if (palette_.isOpen()) palette_.close();
+            closePopups();
+            return std::nullopt;
+        case WM_COMMAND:
+            // Clicking into the page closes the library drawer.
+            if (reinterpret_cast<HWND>(lParam) == editor_ && HIWORD(wParam) == EN_SETFOCUS && library_.drawerOpen) {
+                library_.drawerOpen = false;
+                layout();
+            }
+            return std::nullopt;
+        }
+        return std::nullopt;
+    }
+
+    void paintTitle(HDC dc) {
+        RECT client{};
+        GetClientRect(window_, &client);
+        const int band = dip(titleBand);
+        const auto& t = theme_;
+        if (!titleCanvas_.begin({client.right, band}, t[Token::mica])) return;
+        auto& c = titleCanvas_;
+        const auto ink = active_ ? t[Token::ink] : t[Token::inkSecondary];
+        c.icon(Icon::note, dip(16), (band - dip(16)) / 2, dip(16), active_ && !t.contrast() ? t[Token::accent] : ink);
+        c.text(quick_ ? L"Quick Note" : L"Paperly", {dip(40), 0, dip(200), band}, chromeFonts_.strong, ink,
+               DT_SINGLELINE | DT_VCENTER);
+        constexpr int codes[]{HTMINBUTTON, HTMAXBUTTON, HTCLOSE};
+        for (int i = 0; i < 3; ++i) {
+            const auto box = captionButton(i);
+            const bool hot = captionHot_ == codes[i], down = captionDown_ == codes[i];
+            const bool close = codes[i] == HTCLOSE;
+            COLORREF glyph = ink;
+            if (hot || down) {
+                if (t.contrast()) {
+                    c.fillRound(box, 0.f, t.selected);
+                    glyph = t.selectedInk;
+                } else if (close) {
+                    c.fillRound(box, 0.f, down ? mix(t[Token::danger], t[Token::ink], 50) : t[Token::danger]);
+                    glyph = t[Token::onAccent];
+                } else c.fillRound(box, 0.f, down ? mix(t.hover, t[Token::ink], 24) : t.hover);
+            }
+            const int cx = (box.left + box.right) / 2, cy = band / 2;
+            const int half = dip(5), line = std::max(1, dip(1));
+            if (codes[i] == HTMINBUTTON) c.fillRound({cx - half, cy, cx + half, cy + line}, 0.f, glyph);
+            else if (codes[i] == HTMAXBUTTON) {
+                if (IsZoomed(window_)) {
+                    c.strokeRound({cx - half, cy - half + dip(2), cx + half - dip(2), cy + half}, 1.f, glyph, 1.f);
+                    c.fillRound({cx - half + dip(2), cy - half, cx + half, cy - half + line}, 0.f, glyph);
+                    c.fillRound({cx + half - line, cy - half, cx + half, cy + half - dip(2)}, 0.f, glyph);
+                } else c.strokeRound({cx - half, cy - half, cx + half, cy + half}, 1.f, glyph, 1.f);
+            } else c.icon(Icon::close, cx - dip(8), cy - dip(8), dip(16), glyph);
+        }
+        titleCanvas_.end(dc, {0, 0});
+    }
+
+    void layoutModern() {
+        RECT area{};
+        GetClientRect(window_, &area);
+        const int width = area.right, height = area.bottom, band = dip(titleBand);
+        const bool normal = !quick_ && !focus_;
+        ensureLibrary();
+        const auto mode = library_.mode(width);
+        if (!normal || mode != LibraryMode::drawer) library_.drawerOpen = false;
+        const bool docked = normal && !libraryHidden_ && mode != LibraryMode::drawer;
+        const int left = docked ? library_.width(width) : 0;
+        if (docked) library_.place(0, band, left, height - band, mode);
+        else if (normal && library_.drawerOpen) library_.place(0, band, std::min(dip(356), width - dip(40)), height - band, mode);
+        else library_.place(0, 0, 0, 0, mode);
+        pageLeft_ = left;
+        // The search pill sits centred in the title bar.
+        const int pill = std::min(dip(480), width - 2 * dip(200));
+        const bool pillShown = normal && pill >= dip(200);
+        ShowWindow(searchPill_.handle(), pillShown ? SW_SHOWNA : SW_HIDE);
+        if (pillShown) MoveWindow(searchPill_.handle(), (width - pill) / 2, dip(6), pill, dip(32), TRUE);
+        panels_.top = band;
+        panels_.layout(width, height, normal);
+        const int columnRight = width - panels_.right;
+        const int column = std::max(0, columnRight - left);
+        const bool overlay = panels_.right && column < dip(310);
+        ShowWindow(editor_, overlay ? SW_HIDE : SW_SHOWNA);
+        const bool compact = column < dip(540);
+        // Margin chips need 36 DIP to the left of the text; Study paper keeps a wide margin.
+        int gutter = std::max(dip(quick_ ? (compact ? 8 : 24) : 36), (column - dip(760)) / 2);
+        const bool study = paperPreset() == 2 && !focus_;
+        if (study) gutter = std::max(gutter, dip(compact ? 44 : 96));
+        const int margin = left + gutter;
+        const int right = left + column - gutter;
+        marginRule_ = study && !theme_.contrast() ? RECT{margin - dip(3), band, margin - dip(2), height} : RECT{};
+        const bool toolbar = toolbarOn_ && !focus_ && !overlay;
+        const auto visible = [overlay](HWND child, bool show) { ShowWindow(child, (show && !overlay) ? SW_SHOWNA : SW_HIDE); };
+        for (auto child : {inbox_, quickButton_, findButton_}) ShowWindow(child, SW_HIDE);
+        const int headTop = band + dip(7), buttonHeight = dip(30);
+        int x = columnRight - dip(12);
+        visible(overflow_.handle(), !focus_);
+        x -= dip(30);
+        MoveWindow(overflow_.handle(), x, headTop, dip(30), buttonHeight, TRUE);
+        x -= dip(6);
+        visible(done_, !focus_ && quick_);
+        if (quick_) {
+            const int w = doneLook_.preferredWidth(chromeFonts_);
+            x -= w;
+            MoveWindow(done_, x, headTop, w, buttonHeight, TRUE);
+            x -= dip(6);
+        }
+        const bool studyVisible = !quick_ && column >= dip(405);
+        visible(studyButton_, !focus_ && studyVisible);
+        if (studyVisible) {
+            const int w = studyLook_.preferredWidth(chromeFonts_);
+            x -= w;
+            MoveWindow(studyButton_, x, headTop, w, buttonHeight, TRUE);
+            x -= dip(4);
+        }
+        // The toolbar's paragraph style and paper menus replace the Format button.
+        visible(moreButton_, !focus_ && !toolbar);
+        if (!toolbar) {
+            const int w = formatLook_.preferredWidth(chromeFonts_);
+            x -= w;
+            MoveWindow(moreButton_, x, headTop, w, buttonHeight, TRUE);
+        }
+        visible(title_, !focus_ && !compact && !(toolbar && quick_));
+        MoveWindow(title_, margin, band + dip(6), std::max(0, x - margin - dip(8)), dip(32), TRUE);
+        visible(status_, !focus_ || errorButtons_);
+        int headerBottom = band + dip(focus_ ? 4 : 44);
+        if (formatBar_.created()) {
+            if (!toolbar) formatBar_.place(0, 0, 0, 0, false);
+            // Quick Note keeps its toolbar in the header row; the note window gets a row of its own.
+            else if (quick_) formatBar_.place(margin, band + dip(4), std::max(0, x - margin - dip(8)), dip(36), false);
+            else formatBar_.place(margin, headerBottom, std::max(0, right - margin), dip(toolbarBand), true);
+        }
+        if (toolbar && !quick_) headerBottom += dip(toolbarBand);
+        if (findBar_.visible()) findBar_.place(left, headerBottom, column);
+        const int top = headerBottom + findBar_.height();
+        const int footer = height - dip(focus_ && !errorButtons_ ? 4 : errorButtons_ && compact ? 84 : 44);
+        MoveWindow(editor_, margin, top, std::max(0, right - margin), std::max(0, footer - top - dip(4)), TRUE);
+        const int errorSpace = errorButtons_ && !compact ? dip(182) : 0;
+        MoveWindow(status_, margin, footer, std::max(0, right - margin - errorSpace), dip(42), TRUE);
+        const int retryWidth = retryLook_.preferredWidth(chromeFonts_), copyWidth = copyLook_.preferredWidth(chromeFonts_);
+        MoveWindow(copyFile_, right - copyWidth, height - dip(40), copyWidth, buttonHeight, TRUE);
+        MoveWindow(retry_, right - copyWidth - dip(6) - retryWidth, height - dip(40), retryWidth, buttonHeight, TRUE);
+        toast_.place({left, band, columnRight, footer});
+        updateMargin();
+        queueCode(true);
+        if (probe_) SetWindowPos(probe_, HWND_TOP, 0, std::max(0, height - dip(124)), dip(360), dip(124), SWP_NOACTIVATE);
+        InvalidateRect(window_, nullptr, FALSE);
+    }
+
+    bool modernKeys(MSG& message) {
+        if (palette_.owns(message)) {
+            if (!palette_.keyboard(message)) {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            return true;
+        }
+        if (message.message != WM_KEYDOWN) return false;
+        const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+        if (message.hwnd == editor_ && popupKey(message.wParam)) return true;
+        if (formatBar_.owns(message.hwnd)) return formatBar_.keyboard(message);
+        if (findBar_.owns(message.hwnd)) {
+            if (findBar_.keyboard(message)) return true;
+            const auto key = message.wParam;
+            if (control && !shift && (key == 'C' || key == 'V' || key == 'X' || key == 'A' || key == 'Z' || key == 'Y')) {
+                if (key == 'A') SendMessageW(GetFocus(), EM_SETSEL, 0, -1);
+                else {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                return true;
+            }
+            return false;
+        }
+        if (control && !shift && message.wParam == 'Z' && toast_.command() && library_.hasFocus()) {
+            command(toast_.command());
+            return true;
+        }
+        if (library_.keyboard(message)) return true;
+        if (message.wParam == VK_ESCAPE && !composing_) {
+            if (library_.drawerOpen) {
+                library_.drawerOpen = false;
+                layout();
+                SetFocus(editor_);
+                return true;
+            }
+            if (findBar_.visible() && GetFocus() == editor_) {
+                findBar_.close();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool modernCommand(UINT id) {
+        if (id >= paperBase && id <= paperBase + 3) {
+            choosePaper(static_cast<int>(id - paperBase));
+            return true;
+        }
+        if (id >= codeChipBase && id < codeChipBase + codeChipLimit) {
+            if (id - codeChipBase < codeChips_.size()) {
+                const auto chip = codeChips_[id - codeChipBase];
+                copyCode(chip.first, chip.last);
+            }
+            SetFocus(editor_);
+            return true;
+        }
+        switch (id) {
+        case paletteCommand:
+        case searchLibrary:
+            openPalette(quick_ ? L">" : L"");
+            return true;
+        case commandPalette: openPalette(L">"); return true;
+        case closeFind: findBar_.close(); return true;
+        case nextCommand:
+        case previousCommand:
+            if (!findBar_.visible() && !query_[0]) openFindBar();
+            else findMatch(id == nextCommand);
+            return true;
+        case inboxCommand:
+            if (quick_) return false;
+            showLibraryView(true);
+            return true;
+        case toggleSidebar:
+        case hideLibrary:
+            if (quick_) return true;
+            showLibraryView(false);
+            return true;
+        case trashCommand: {
+            if (!note_.id || !editable_ || composing_ || session_.pending() != Action::none) return true;
+            const auto name = !manualTitle_.empty() ? fromUtf8(manualTitle_) :
+                note_.title.empty() ? std::wstring(L"Untitled") : fromUtf8(note_.title);
+            trashed_ = Trashed{note_.id, name, true};
+            request(Action::trash);
+            return true;
+        }
+        case overflowId: overflowMenu(); return true;
+        case rowRename:
+        case rowMove:
+        case rowTrash:
+        case rowPurge:
+        case rowUp:
+        case rowDown:
+        case rowCopyTitle:
+            rowCommand(id);
+            return true;
+        case undoTrash: undoTrashCommand(); return true;
+        case toolbarCommand:
+            toolbarOn_ = !toolbarOn_;
+            if (toolbarOn_) ensureFormatBar();
+            layout();
+            updateMenus();
+            return true;
+        case hideToolbarCommand:
+            hideTyping_ = !hideTyping_;
+            if (!hideTyping_) revealToolbar();
+            updateMenus();
+            return true;
+        case autoformatCommand:
+            autoformat_ = !autoformat_;
+            if (!autoformat_) closeSlash();
+            updateMenus();
+            status(autoformat_ ? L"Format as you type is on" : L"Format as you type is off");
+            return true;
+        case paperMenu:
+        case styleMenu:
+        case alignMenu:
+        case toolbarOverflow: {
+            RECT anchor{};
+            GetWindowRect(formatBar_.created() && shownStyle(formatBar_.handle()) ? formatBar_.toolbar() : editor_, &anchor);
+            toolbarMenu(id, anchor);
+            return true;
+        }
+        case bubbleCommand: showBubble(true); return true;
+        case copyMarkdown: copyAsMarkdown(); return true;
+        case copyCodeCommand: copyCodeAtCaret(); return true;
+        case dateCommand: insertDate(); return true;
+        case rowOpen:
+        case rowRestore: command(openHit); return true;
+        case rowNewNote: command(newPage); return true;
+        case rowNewBook: command(createBook); return true;
+        case listDrawer: command(inboxCommand); return true;
+        case rowBookMenu: return true;
+        default: return false;
+        }
+    }
+
+    void openPalette(std::wstring_view text) {
+        ensurePalette();
+        if (!palette_.isOpen()) paletteReturn_ = GetFocus();
+        palette_.notebooks(panels_.page.books);
+        palette_.open(text);
+    }
+
+    void paletteClosed() {
+        DWORD process{};
+        const auto foreground = GetForegroundWindow();
+        if (foreground) GetWindowThreadProcessId(foreground, &process);
+        if (!foreground || process == GetCurrentProcessId()) {
+            SetActiveWindow(window_);
+            const auto back = paletteReturn_ && IsWindow(paletteReturn_) && IsWindowVisible(paletteReturn_) ? paletteReturn_ : editor_;
+            SetFocus(back);
+        }
+        paletteReturn_ = nullptr;
+    }
+
+    void openFromPalette(const Hit& hit) {
+        if (quick_) return;
+        if (switching() && !lastError_) {
+            if (!navigationInput_.empty()) return;
+            loadId_ = hit.note;
+            destination_ = hit;
+            trace_.mark("SwitchRetarget");
+            return;
+        }
+        if (!editable_ || composing_ || session_.pending() != Action::none) {
+            status(L"Wait for the current note to finish, then open it again.");
+            return;
+        }
+        library_.drawerOpen = false;
+        layout();
+        SetFocus(editor_);
+        if (hit.note == note_.id) {
+            destination_ = hit;
+            locateHit();
+            return;
+        }
+        loadId_ = hit.note;
+        destination_ = hit;
+        request(Action::openNote);
+    }
+
+    void openNotebook(NoteId id) {
+        if (quick_) return;
+        panels_.selectBook(id);
+        libraryHidden_ = false;
+        RECT area{};
+        GetClientRect(window_, &area);
+        if (library_.mode(area.right) == LibraryMode::drawer) library_.drawerOpen = true;
+        layout();
+        library_.focusList();
+    }
+
+    void showLibraryView(bool focusList) {
+        if (focus_) toggleFocus();
+        RECT area{};
+        GetClientRect(window_, &area);
+        const bool drawer = library_.mode(area.right) == LibraryMode::drawer;
+        const bool inside = library_.hasFocus();
+        if (drawer) library_.drawerOpen = !(library_.drawerOpen && (inside || !focusList));
+        else if (focusList) libraryHidden_ = false;
+        else libraryHidden_ = !libraryHidden_;
+        layout();
+        if (IsWindowVisible(library_.handle()) && (focusList ? !library_.listHasFocus() : !inside)) library_.focusList();
+        else SetFocus(editor_);
+    }
+
+    void cycleRegions(bool backward) {
+        std::vector<HWND> areas;
+        if (IsWindowVisible(library_.handle())) {
+            areas.push_back(library_.sidebar());
+            areas.push_back(library_.list());
+        }
+        if (formatBar_.created() && shownStyle(formatBar_.handle()) && shownStyle(editor_)) areas.push_back(formatBar_.toolbar());
+        if (shownStyle(editor_)) areas.push_back(editor_);
+        if (panels_.right) areas.push_back(panels_.item(marksList));
+        if (areas.empty()) return;
+        const auto focus = GetFocus();
+        auto i = static_cast<std::size_t>(std::ranges::find(areas, focus) - areas.begin());
+        if (i == areas.size()) {
+            const auto editor = std::ranges::find(areas, editor_);
+            i = editor == areas.end() ? 0 : static_cast<std::size_t>(editor - areas.begin());
+        }
+        const auto next = areas[(i + (backward ? areas.size() - 1 : 1)) % areas.size()];
+        if (next == library_.list()) library_.focusList();
+        else if (next == formatBar_.toolbar()) formatBar_.focus();
+        else SetFocus(next);
+    }
+
+    void overflowMenu() {
+        updateMenus();
+        const auto popup = CreatePopupMenu();
+        const int count = GetMenuItemCount(bar_);
+        for (int i = 0; i < count; ++i) {
+            wchar_t name[64]{};
+            GetMenuStringW(bar_, static_cast<UINT>(i), name, 64, MF_BYPOSITION);
+            AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(GetSubMenu(bar_, i)), name);
+        }
+        RECT bounds{};
+        GetWindowRect(overflow_.handle(), &bounds);
+        const auto chosen = static_cast<UINT>(TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN,
+                                                             bounds.right, bounds.bottom, 0, window_, nullptr));
+        // The submenus belong to the bar: detach them before destroying the popup.
+        while (GetMenuItemCount(popup) > 0) RemoveMenu(popup, 0, MF_BYPOSITION);
+        DestroyMenu(popup);
+        if (chosen) command(chosen);
+    }
+
+    void openFindBar() {
+        std::wstring seed;
+        const auto range = selection();
+        const auto& text = document_.text();
+        if (range.end > range.start && range.end - range.start <= 64 && static_cast<std::size_t>(range.end) <= text.size()) {
+            seed.assign(text.begin() + range.start, text.begin() + range.end);
+            if (seed.find_first_of(L"\r\n") != std::wstring::npos) seed.clear();
+        }
+        findBar_.open(seed);
+        layout();
+        if (!seed.empty()) findFromBar(true, true);
+    }
+
+    void findFromBar(bool forward, bool typing) {
+        const auto text = findBar_.query();
+        wcsncpy_s(query_, text.c_str(), _TRUNCATE);
+        find_.Flags = (find_.Flags & ~static_cast<DWORD>(FR_MATCHCASE)) | (findBar_.matchCase() ? FR_MATCHCASE : 0);
+        if (!query_[0]) {
+            findBar_.count(0, -1, false);
+            return;
+        }
+        findMatch(forward, typing);
+        trace_.mark("FindBarMatch");
+    }
+
+    void countMatches(LONG at) {
+        FINDTEXTEXW match{};
+        match.lpstrText = query_;
+        const auto length = editorLength(editor_);
+        const auto flags = FR_DOWN | (find_.Flags & FR_MATCHCASE);
+        int total{}, index{};
+        LONG start{};
+        constexpr int cap = 999;
+        while (total <= cap && start < length) {
+            match.chrg = {start, length};
+            if (SendMessageW(editor_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&match)) < 0) break;
+            ++total;
+            if (match.chrgText.cpMin == at) index = total;
+            start = std::max(match.chrgText.cpMax, match.chrgText.cpMin + 1);
+        }
+        findBar_.count(index, std::min(total, cap), total > cap);
+    }
+
+    void aim(Action action, NoteId note) {
+        target_ = Target{action, note};
+        request(action);
+        if (target_.note && session_.pending() != action) target_ = {};
+    }
+
+    void rowCommand(UINT id) {
+        if (quick_) return;
+        if (!editable_ || composing_ || session_.pending() != Action::none) {
+            status(L"Wait for the current note to finish, then try again.");
+            return;
+        }
+        const auto hit = panels_.selected();
+        if (!hit) return;
+        const auto name = hit->title.empty() ? std::wstring(L"Untitled") : fromUtf8(hit->title);
+        const bool trash = panels_.query.notebook < 0;
+        switch (id) {
+        case rowRename: {
+            if (trash) return;
+            if (hit->note == note_.id) return panelCommand(renamePage);
+            const auto value = ask(window_, L"Rename note", L"Title (clear to use the first line)", hit->title, true);
+            if (!value || *value == hit->title || !editable_ || session_.pending() != Action::none) return;
+            change_ = {Mutation::renameNote, 0, *value};
+            aim(Action::organize, hit->note);
+            return;
+        }
+        case rowMove: {
+            if (trash) return;
+            Note current;
+            current.notebook = hit->notebook;
+            const auto focus = GetFocus();
+            const auto target = chooseDestination(window_, panels_.page.books, current);
+            if (focus && IsWindowVisible(focus)) SetFocus(focus);
+            if (!target || target == hit->notebook || !editable_ || session_.pending() != Action::none) return;
+            change_ = {Mutation::move, target};
+            if (hit->note == note_.id) request(Action::organize);
+            else aim(Action::organize, hit->note);
+            return;
+        }
+        case rowUp:
+        case rowDown:
+            if (panels_.query.notebook <= 0) return;
+            change_ = {id == rowUp ? Mutation::up : Mutation::down, hit->notebook};
+            aim(Action::organize, hit->note);
+            return;
+        case rowCopyTitle:
+            if (writeClipboard(window_, name)) status(L"Title copied");
+            return;
+        case rowTrash:
+            if (trash) return;
+            trashed_ = Trashed{hit->note, name, hit->note == note_.id};
+            if (hit->note == note_.id) request(Action::trash);
+            else aim(Action::trash, hit->note);
+            return;
+        case rowPurge: {
+            if (!trash) return;
+            const auto text = L"Delete \u201C" + name + L"\u201D forever?\n\nThis cannot be undone.";
+            if (MessageBoxW(window_, text.c_str(), L"Delete forever", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+            if (!editable_ || session_.pending() != Action::none) return;
+            aim(Action::purge, hit->note);
+            return;
+        }
+        default: return;
+        }
+    }
+
+    void trashToast() {
+        if (!trashed_) return;
+        toast_.show(L"Moved \u201C" + trashed_->title + L"\u201D to Trash", L"Undo", undoTrash);
+    }
+
+    void undoTrashCommand() {
+        toast_.hide();
+        if (!trashed_ || quick_) return;
+        if (!editable_ || composing_ || session_.pending() != Action::none) {
+            status(L"Wait for the current note to finish, then undo from Trash.");
+            return;
+        }
+        const auto trashed = *std::exchange(trashed_, std::nullopt);
+        if (trashed.active) {
+            loadId_ = trashed.note;
+            request(Action::reinstate);
+        } else aim(Action::reinstate, trashed.note);
+    }
+
+    void status(const wchar_t* value, bool spoken = true) const {
         if (!status_) return;
         wchar_t current[256]{};
         GetWindowTextW(status_, current, 256);
         if (wcscmp(current, value) == 0) return;
         SetWindowTextW(status_, value);
-        if (chrome_ == ChromeStyle::modern) announce(status_, value, errorButtons_ ? Urgency::important : Urgency::polite);
-        else NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, status_, OBJID_CLIENT, CHILDID_SELF);
+        if (chrome_ != ChromeStyle::modern) NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, status_, OBJID_CLIENT, CHILDID_SELF);
+        else if (spoken) announce(status_, value, errorButtons_ ? Urgency::important : Urgency::polite);
+    }
+
+    // Quiet saving (U3): chrome=new keeps "Saved" in the footer and shows "Saving…" only when
+    // changes have waited 400 ms. Neither is announced. Classic keeps its Phase 8 messages.
+    enum class Saving { unsaved, saving, saved };
+    void saveState(Saving state) {
+        if (!modern()) {
+            status(state == Saving::unsaved ? L"Unsaved changes" : state == Saving::saving ? L"Saving\u2026" : savedStatus());
+            return;
+        }
+        if (state == Saving::saved) {
+            KillTimer(window_, quietTimer);
+            quietArmed_ = false;
+            status(L"Saved", false);
+            return;
+        }
+        if (!quietArmed_) quietArmed_ = SetTimer(window_, quietTimer, quietDelay, nullptr) != 0;
     }
 
     void errorActions(bool show) {
@@ -779,6 +1695,7 @@ private:
         enableEditing(true);
         SetFocus(editor_);
         trace_.mark(capture ? "EditorCanAcceptInput" : "RestoredNoteEditable");
+        if (modern() && !formatBar_.created() && !std::exchange(chromeQueued_, true)) SetTimer(window_, chromeTimer, 1, nullptr);
         // Chrome drawn through Canvas starts only after the editor takes input.
         if (probeWanted_ && !std::exchange(probePosted_, true)) PostMessageW(window_, probeMessage, 0, 0);
     }
@@ -880,6 +1797,10 @@ private:
             }
         }
         DrawMenuBar(window_);
+        if (modern()) {
+            formatBar_.quick(quick_);
+            closePopups();
+        }
         SetWindowTextW(window_, quick_ ? L"Quick Note - Paperly" : L"Paperly");
         ShowWindow(quickButton_, quick_ ? SW_HIDE : SW_SHOW);
         ShowWindow(done_, quick_ ? SW_SHOW : SW_HIDE);
@@ -949,6 +1870,7 @@ private:
                 document_.breakTyping();
                 inlineMask_ ^= 1u << bit;
                 updateMenus();
+                refreshFormat();
                 SetFocus(editor_);
                 return;
             }
@@ -966,6 +1888,7 @@ private:
             changed();
         }
         updateMenus();
+        refreshFormat();
         SetFocus(editor_);
         if (applied && id == highlightCommand && document_.marked(range, SpanKind::highlight))
             motion_.mark(note_.id, surface_, document_, range, true);
@@ -993,6 +1916,7 @@ private:
     }
 
     void command(UINT id) {
+        if (modern() && modernCommand(id)) return;
         if (id >= motionBase && id <= motionBase + 3) {
             motionMode_ = static_cast<MotionMode>(id - motionBase);
             motion_.settings(motionMode_);
@@ -1029,6 +1953,10 @@ private:
         case focusCommand: toggleFocus(); break;
         case leaveCommand:
             if (focus_) toggleFocus();
+            if (modern() && !quick_) {
+                cycleRegions(GetKeyState(VK_SHIFT) < 0);
+                break;
+            }
             if (!quick_ && (panels_.left || panels_.right)) {
                 std::vector<HWND> areas;
                 if (panels_.left) areas.push_back(panels_.item(searchBox));
@@ -1219,9 +2147,10 @@ private:
             const auto h = panels_.selected();
             if (!h) return;
             const bool trash = panels_.query.notebook < 0;
-            if (trash && MessageBoxW(window_,L"Restore this note to its notebook?",L"Paperly Trash",
-                                      MB_YESNO|MB_ICONQUESTION) != IDYES) return;
+            if (trash && !modern() && MessageBoxW(window_,L"Restore this note to its notebook?",L"Paperly Trash",
+                                                  MB_YESNO|MB_ICONQUESTION) != IDYES) return;
             panels_.drawer = false;
+            library_.drawerOpen = false;
             resizePanels();
             if (!trash && h->note == note_.id) {
                 destination_ = h;
@@ -1294,6 +2223,7 @@ private:
             const auto book = panels_.book(newBook_);
             newDefaults_ = book ? book->defaults : inboxDefaults_;
             panels_.dismiss();
+            library_.drawerOpen = false;
             resizePanels();
             request(Action::newNote);
             return;
@@ -1346,6 +2276,7 @@ private:
     }
 
     void openFind() {
+        if (modern()) return openFindBar();
         if (findWindow_) { SetForegroundWindow(findWindow_); return; }
         find_.lStructSize = sizeof(find_);
         find_.hwndOwner = window_;
@@ -1356,7 +2287,7 @@ private:
         if (!findWindow_) status(L"Could not open Find.");
     }
 
-    void findMatch(bool forward) {
+    void findMatch(bool forward, bool typing = false) {
         if (!query_[0]) { openFind(); return; }
         if (!editable_ || composing_) return;
         document_.breakTyping();
@@ -1369,15 +2300,20 @@ private:
             match.chrg = {start, end};
             return SendMessageW(editor_, EM_FINDTEXTEXW, flags, reinterpret_cast<LPARAM>(&match)) >= 0;
         };
-        if (!search(forward ? range.end : range.start, forward ? length : 0) &&
+        if (!search(typing || !forward ? range.start : range.end, forward ? length : 0) &&
             !search(forward ? 0 : length, forward ? length : 0)) {
-            status(L"No match in this note.");
+            if (modern()) findBar_.count(0, 0, false);
+            else status(L"No match in this note.");
             return;
         }
         SendMessageW(editor_, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&match.chrgText));
+        if (modern()) countMatches(match.chrgText.cpMin);
         SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
         motion_.mark(note_.id, surface_, document_, {match.chrgText.cpMin, match.chrgText.cpMax}, false);
-        if (!errorButtons_) status(session_.dirty() ? L"Unsaved changes" : L"Saved to Inbox");
+        if (!errorButtons_) {
+            if (modern()) saveState(session_.dirty() ? Saving::unsaved : Saving::saved);
+            else status(session_.dirty() ? L"Unsaved changes" : L"Saved to Inbox");
+        }
     }
 
     void recoverDraft() {
@@ -1566,12 +2502,15 @@ private:
         trace_.mark("HistoryCaretVisible");
         replacing_ = false;
         changed();
+        refreshFormat();
         return true;
     }
 
     void changed() {
         if (!quick_) panels_.indicate(document_);
         updateMargin();
+        // A code block's label follows its text.
+        if (modern()) queueCode(false);
         // A failed checkpoint re-enables editing. Its selection belongs to the
         // previous text, so a subsequent retry must never replay that edit.
         if (checkpointEdit_) {
@@ -1581,7 +2520,7 @@ private:
         }
         if (!session_.dirty()) firstDirty_ = GetTickCount64();
         session_.edit();
-        if (!errorButtons_) status(L"Unsaved changes");
+        if (!errorButtons_) saveState(Saving::unsaved);
         else if (copySavedGeneration_) status(L"New edits are unsaved. Retry Inbox or save a copy.");
         copySavedGeneration_.reset();
         const auto age = GetTickCount64() - firstDirty_;
@@ -1733,7 +2672,8 @@ private:
     void submit(Work work) {
         if (work.operation == Operation::organize || work.operation == Operation::trash ||
             work.operation == Operation::reinstate || work.operation == Operation::emptyTrash ||
-            work.operation == Operation::restoreLibrary || work.operation == Operation::restoreNote) {
+            work.operation == Operation::restoreLibrary || work.operation == Operation::restoreNote ||
+            work.operation == Operation::purge) {
             panels_.blocked = true;
             panels_.cancel();
         }
@@ -1786,7 +2726,8 @@ private:
         if (plan == SavePlan::position) {
             failedSave_ = Work{Operation::saveView, std::move(snapshot), {}, session_.generation(), 0};
             submit(*failedSave_);
-            status(L"Saving position…");
+            if (modern()) saveState(Saving::saving);
+            else status(L"Saving position…");
             return;
         }
         const auto text = readEditor(editor_);
@@ -1822,7 +2763,7 @@ private:
         failedSave_ = Work{Operation::save, std::move(snapshot), newToken(), session_.generation(), 0};
         trace_.mark("SaveDispatch");
         submit(*failedSave_);
-        status(L"Saving…");
+        saveState(Saving::saving);
     }
 
     void retry() {
@@ -1856,6 +2797,9 @@ private:
         working_ = false;
         panels_.blocked = false;
         lastError_.reset();
+        const bool aimedOperation = result.operation == Operation::organize || result.operation == Operation::trash ||
+            result.operation == Operation::reinstate || result.operation == Operation::purge;
+        const bool targeted = aimedOperation && std::exchange(targeted_, false);
         const bool saving = result.operation == Operation::save || result.operation == Operation::saveView;
         if (result.operation == Operation::load && destination_ && result.noteId != loadId_) {
             load(loadId_);
@@ -1877,6 +2821,7 @@ private:
             conflict_ = result.operation == Operation::save && *result.error == StoreProblem::conflict;
             lastError_ = result.operation;
             failedWork_ = std::move(result.retry);
+            failedTargeted_ = targeted;
             status(copySavedGeneration_ == session_.generation() ? recoveredCopyStatus : problemText(*result.error));
             errorActions(true);
             if (conflict_) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
@@ -1889,6 +2834,15 @@ private:
         errorActions(false);
         switch (result.operation) {
         case Operation::organize: {
+            if (targeted) {
+                // A row action on a note other than the open one: the editor keeps its note.
+                enableEditing(true);
+                panels_.refresh();
+                const auto changed = result.change.kind;
+                status(changed == Mutation::renameNote ? L"Note renamed" : changed == Mutation::move ? L"Note moved" :
+                       L"Library updated");
+                break;
+            }
             const auto kind = result.change.kind;
             const auto book = result.change.notebook;
             const bool removed = kind == Mutation::remove || kind == Mutation::discard;
@@ -1907,7 +2861,7 @@ private:
             panels_.selectBook(allResults && kind == Mutation::move ? 0 : book);
             enableEditing(true);
             if (std::exchange(restoreSearch_,false) && panels_.left) SetFocus(panels_.item(searchBox));
-            else if (!panels_.hasFocus()) SetFocus(editor_);
+            else if (!panels_.hasFocus() && !library_.hasFocus()) SetFocus(editor_);
             status(L"Library updated");
             break;
         }
@@ -1941,6 +2895,7 @@ private:
             if (!quick_) {
                 panels_.active = note_.id;
                 if (!panels_.selectActive()) panels_.refresh(!panels_.query.after.id);
+                else if (modern()) library_.update();
                 if (std::exchange(restoreSearch_,false) && panels_.left) SetFocus(panels_.item(searchBox));
             }
             break;
@@ -1949,7 +2904,7 @@ private:
             note_.firstLine = failedSave_->note.firstLine;
             note_.firstVisible = failedSave_->note.firstVisible;
             failedSave_.reset();
-            status(!session_.dirty() ? savedStatus() : L"Unsaved changes");
+            saveState(session_.dirty() ? Saving::unsaved : Saving::saved);
             break;
         case Operation::save:
             if (result.commit.end != Clock::time_point{}) {
@@ -1966,7 +2921,7 @@ private:
                 panels_.refresh();
             }
             refreshTitle();
-            status(!session_.dirty() ? savedStatus() : L"Unsaved changes");
+            saveState(session_.dirty() ? Saving::unsaved : Saving::saved);
             if (!committed_) {
                 committed_ = true;
                 trace_.mark("FirstCommit");
@@ -1986,14 +2941,32 @@ private:
             status(L"Version restored as a new revision");
             break;
         case Operation::trash:
+            if (targeted) {
+                panels_.refresh();
+                enableEditing(true);
+                trashToast();
+                break;
+            }
             panels_.query.after = {};
             replace(std::nullopt);
             load(0);
+            if (modern()) trashToast();
             return;
         case Operation::reinstate:
+            if (targeted) {
+                panels_.refresh();
+                enableEditing(true);
+                status(L"Note restored");
+                break;
+            }
             panels_.query.after = {};
             load(result.noteId);
             return;
+        case Operation::purge:
+            panels_.refresh();
+            enableEditing(true);
+            status(L"Deleted forever");
+            break;
         case Operation::emptyTrash:
             if (!quick_) panels_.refresh();
             ready(false);
@@ -2020,7 +2993,10 @@ private:
         }
     }
 
-    const wchar_t* savedStatus() const { return note_.notebook == 1 ? L"Saved to Inbox" : L"Saved to notebook"; }
+    const wchar_t* savedStatus() const {
+        if (modern()) return L"Saved";
+        return note_.notebook == 1 ? L"Saved to Inbox" : L"Saved to notebook";
+    }
 
     void replace(const std::optional<Note>& note) {
         note_ = note.value_or(Note{});
@@ -2056,6 +3032,14 @@ private:
         replacing_ = false;
         session_.resetDocument();
         refreshTitle();
+        if (modern()) {
+            KillTimer(window_, quietTimer);
+            quietArmed_ = false;
+            closePopups();
+            hoverBlock_ = SIZE_MAX;
+            refreshFormat(true);
+            queueCode(true);
+        }
         status(note ? savedStatus() : L"New note · Inbox");
     }
 
@@ -2128,6 +3112,9 @@ private:
     void perform() {
         const auto action = session_.take();
         if (action == Action::none) return;
+        // chrome=new row actions name their note; anything else acts on the open one.
+        const auto target = std::exchange(target_, Target{});
+        const NoteId aimed = target.action == action ? target.note : 0;
         if (action == Action::close || (action == Action::finish && !returnToNormal_ && !normalRequested_)) {
             const auto foreground = quick_ ? previousForeground_ : nullptr;
             DestroyWindow(window_);
@@ -2193,11 +3180,12 @@ private:
             return;
         case Action::reinstate:
             work.operation = Operation::reinstate;
-            work.note.id = loadId_;
+            work.note.id = aimed ? aimed : loadId_;
             break;
         case Action::organize:
             work.operation = Operation::organize;
             work.change = change_;
+            if (aimed) work.note.id = aimed;
             break;
         case Action::defaults:
             work.note.notebook = note_.notebook;
@@ -2219,7 +3207,18 @@ private:
             }
             work.operation = Operation::checkpoint;
             break;
-        case Action::trash: work.operation = Operation::trash; break;
+        case Action::trash:
+            work.operation = Operation::trash;
+            if (aimed) work.note.id = aimed;
+            break;
+        case Action::purge:
+            if (!aimed) {
+                enableEditing(true);
+                return;
+            }
+            work.operation = Operation::purge;
+            work.note.id = aimed;
+            break;
         case Action::emptyTrash: work.operation = Operation::emptyTrash; break;
         case Action::backup:
         case Action::restoreLibrary:
@@ -2237,9 +3236,12 @@ private:
                 return;
             }
             work = *failedWork_;
-            break;
+            targeted_ = failedTargeted_;
+            submit(std::move(work));
+            return;
         default: return;
         }
+        targeted_ = aimed != 0;
         submit(std::move(work));
     }
 
@@ -2357,6 +3359,593 @@ private:
         submit(std::move(work));
     }
 
+    // ---- chrome=new U3: the format toolbar, typed shortcuts, the slash menu and the bubble ----
+
+    void ensureFormatBar() {
+        if (formatBar_.created() || !modern()) return;
+        formatBar_.create(window_, theme_, chromeFonts_, FormatBar::Host{
+            [this](UINT id) { formatPressed(id); },
+            [this](UINT id, RECT anchor) { toolbarMenu(id, anchor); },
+            [this] { SetFocus(editor_); }});
+        // Below the library drawer and the toast.
+        SetWindowPos(formatBar_.handle(), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        formatBar_.quick(quick_);
+        formatBar_.paper(paperLabel());
+        refreshFormat(true);
+        trace_.mark("ToolbarCreated");
+        layout();
+    }
+
+    void ensureBubble() {
+        if (bubble_.created()) return;
+        bubble_.create(window_, theme_, chromeFonts_, Bubble::Host{[this](UINT id) {
+            if (id == ribbon || id == question || id == copyMarkdown) bubble_.hide();
+            command(id);
+            if (bubble_.visible()) {
+                bubble_.state(formatState_);
+                bubbleRange_ = selection();
+            }
+        }});
+    }
+
+    void ensureSlash() {
+        if (!slash_.created()) slash_.create(window_, theme_, chromeFonts_, SlashMenu::Host{[this](UINT id) { applySlash(id); }});
+    }
+
+    void buildPaperMenu() {
+        paperPopup_ = CreatePopupMenu();
+        inkPopup_ = CreatePopupMenu();
+        if (!paperPopup_ || !inkPopup_) throw std::runtime_error("Could not create the paper menu");
+        AppendMenuW(paperPopup_, MF_STRING, paperBase, L"&Notebook\tSegoe Print, ruled");
+        AppendMenuW(paperPopup_, MF_STRING, paperBase + 1, L"&Clean\tSegoe UI, plain");
+        AppendMenuW(paperPopup_, MF_STRING, paperBase + 2, L"&Study\tWide margin");
+        AppendMenuW(paperPopup_, MF_STRING, paperBase + 3, L"N&ight\tDark paper");
+        AppendMenuW(paperPopup_, MF_SEPARATOR, 0, nullptr);
+        for (UINT i = 0; i < 4; ++i) AppendMenuW(inkPopup_, MF_STRING, inkBase + i, lookupCommand(inkBase + i)->label);
+        AppendMenuW(paperPopup_, MF_POPUP, reinterpret_cast<UINT_PTR>(inkPopup_), L"&Ink");
+        AppendMenuW(paperPopup_, MF_STRING, personalFont, L"Custom &font...");
+        AppendMenuW(paperPopup_, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(paperPopup_, MF_STRING, inheritCommand, L"Use notebook &defaults");
+        AppendMenuW(paperPopup_, MF_STRING, defaultsCommand, L"&Make default for this notebook");
+        // The ⋯ menu shows View: the paper menu replaces its typeface, title and ruling toggles.
+        for (const UINT id : {readingFont, writingFont, codeFont, personalFont, cursiveTitle, ruledPaper, inheritCommand,
+                              defaultsCommand})
+            RemoveMenu(viewMenu_, id, MF_BYCOMMAND);
+        const auto separator = [this](int at) {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_FTYPE;
+            return GetMenuItemInfoW(viewMenu_, static_cast<UINT>(at), TRUE, &info) && (info.fType & MFT_SEPARATOR);
+        };
+        for (int i = GetMenuItemCount(viewMenu_) - 1; i > 0; --i)
+            if (separator(i) && separator(i - 1)) RemoveMenu(viewMenu_, static_cast<UINT>(i), MF_BYPOSITION);
+        InsertMenuW(viewMenu_, 4, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(paperPopup_), L"&Paper style");
+        AppendMenuW(viewMenu_, MF_SEPARATOR, 0, nullptr);
+        for (const UINT id : {toolbarCommand, hideToolbarCommand, autoformatCommand})
+            AppendMenuW(viewMenu_, MF_STRING, id, menuText(*lookupCommand(id)).c_str());
+    }
+
+    // Paper presets in the existing appearance token: Notebook is Segoe Print, ruled, with a
+    // cursive title; Clean is Segoe UI with no rules; Study is Segoe Print, ruled, with print
+    // titles and a wide margin; Night is ruled Segoe UI on dark paper. -1 is anything else.
+    int paperPreset() const {
+        const auto& a = surface_.appearance;
+        if (a.face == Face::handwriting && a.ruled) return a.cursive ? 0 : 2;
+        if (a.face == Face::reading && !a.ruled && !a.cursive) return 1;
+        if (a.face == Face::reading && a.ruled && !a.cursive && theme_.dark()) return 3;
+        return -1;
+    }
+
+    std::wstring paperLabel() const {
+        constexpr const wchar_t* names[]{L"Aa Notebook", L"Aa Clean", L"Aa Study", L"Aa Night"};
+        const int preset = paperPreset();
+        return preset < 0 ? L"Aa Paper" : names[preset];
+    }
+
+    void choosePaper(int preset) {
+        if (!editable_ || composing_ || preset < 0 || preset > 3) return;
+        auto value = surface_.appearance;
+        value.family.clear();
+        value.face = preset == 1 || preset == 3 ? Face::reading : Face::handwriting;
+        value.ruled = preset != 1;
+        value.cursive = preset == 0;
+        // Night turns the theme dark; leaving Night returns it to the system theme.
+        const UINT theme = preset == 3 ? darkTheme : paperPreset() == 3 ? systemTheme : themeChoice_;
+        if (appearance_ == value && theme == themeChoice_) return;
+        themeChoice_ = theme;
+        appearance_ = value;
+        palette();
+        changed();
+        SetFocus(editor_);
+        constexpr const wchar_t* names[]{L"Paper: Notebook", L"Paper: Clean", L"Paper: Study", L"Paper: Night"};
+        status(names[preset]);
+    }
+
+    static void appendAlignment(HMENU menu, const BlockStyle& style) {
+        constexpr const wchar_t* names[]{L"Align &left", L"&Center", L"Align &right", L"&Justify"};
+        for (UINT i = 0; i < 4; ++i) AppendMenuW(menu, MF_STRING, alignBase + i, names[i]);
+        CheckMenuRadioItem(menu, alignBase, alignBase + 3, alignBase + static_cast<UINT>(style.alignment), MF_BYCOMMAND);
+    }
+
+    void toolbarMenu(UINT id, RECT anchor) {
+        if (document_.styles().empty()) return;
+        updateMenus();
+        const auto track = [&](HMENU menu) {
+            return static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, anchor.left, anchor.bottom, 0,
+                                                    window_, nullptr));
+        };
+        UINT chosen{};
+        if (id == paperMenu) chosen = track(paperPopup_);
+        else {
+            const auto menu = CreatePopupMenu();
+            if (!menu) return;
+            const auto style = currentStyle();
+            if (id == styleMenu) {
+                for (UINT i = 0; i < 7; ++i) AppendMenuW(menu, MF_STRING, roleBase + i, roleName(static_cast<Role>(i)));
+                CheckMenuRadioItem(menu, roleBase, roleBase + 6, roleBase + static_cast<UINT>(style.role), MF_BYCOMMAND);
+            } else if (id == alignMenu) {
+                appendAlignment(menu, style);
+            } else {
+                const auto state = commandState();
+                for (const auto hidden : formatBar_.overflow()) {
+                    if (hidden == alignMenu) {
+                        const auto align = CreatePopupMenu();
+                        appendAlignment(align, style);
+                        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(align), L"&Alignment");
+                        continue;
+                    }
+                    const auto* info = lookupCommand(hidden);
+                    if (!info) continue;
+                    const bool on = (hidden == boldCommand && formatState_.strong) ||
+                                    (hidden == italicCommand && formatState_.emphasis) ||
+                                    (hidden == highlightCommand && formatState_.highlight) ||
+                                    (hidden >= roleBase + 4 && hidden <= roleBase + 6 &&
+                                     style.role == static_cast<Role>(hidden - roleBase));
+                    AppendMenuW(menu, MF_STRING | (on ? MF_CHECKED : 0) | (commandAvailable(*info, state) ? 0 : MF_GRAYED),
+                                hidden, menuText(*info).c_str());
+                }
+            }
+            chosen = track(menu);
+            DestroyMenu(menu);
+        }
+        if (!chosen) {
+            if (GetFocus() != formatBar_.toolbar()) SetFocus(editor_);
+            return;
+        }
+        if (id == toolbarOverflow) formatPressed(chosen);
+        else command(chosen);
+    }
+
+    void formatPressed(UINT id) {
+        // List, Quote and Code toggle: pressing one that is on returns the paragraph to plain text.
+        if (id >= roleBase + 4 && id <= roleBase + 6 && !document_.styles().empty() &&
+            currentStyle().role == static_cast<Role>(id - roleBase)) id = roleBase;
+        command(id);
+    }
+
+    FormatState formatState() const {
+        FormatState value;
+        if (!editor_ || document_.styles().empty()) return value;
+        const auto range = selection();
+        const auto style = document_.styles()[document_.blockAt(range.start)];
+        value.role = style.role;
+        value.alignment = style.alignment;
+        value.canNest = style.role == Role::list && style.depth < 6;
+        value.canUnnest = style.depth != 0;
+        bool* marks[]{&value.emphasis, &value.strong, &value.highlight};
+        for (unsigned k = 0; k < 3; ++k) {
+            const auto kind = static_cast<SpanKind>(k);
+            if (range.start != range.end) {
+                *marks[k] = document_.marked(range, kind);
+                continue;
+            }
+            // At a caret: what typing here would get.
+            bool on = (inlineMask_ & (1u << k)) != 0;
+            for (const auto& span : document_.spans()) {
+                if (on) break;
+                on = span.kind == kind && span.start < range.start && span.end > range.start;
+            }
+            *marks[k] = on;
+        }
+        return value;
+    }
+
+    void refreshFormat(bool force = false) {
+        if (!modern()) return;
+        const auto next = formatState();
+        if (!force && next == formatState_) return;
+        if ((next.role == Role::code) != (formatState_.role == Role::code)) queueCode(true);
+        formatState_ = next;
+        formatBar_.state(next);
+        bubble_.state(next);
+    }
+
+    void selectionChanged() {
+        if (replacing_ || !editor_ || document_.styles().empty()) return;
+        refreshFormat();
+        if (slash_.visible()) slashRefresh();
+        const auto range = selection();
+        if (bubble_.visible() && !bubble_.keyboardMode() &&
+            (range.start != bubbleRange_.start || range.end != bubbleRange_.end)) bubble_.hide();
+        const auto block = document_.blockAt(range.start);
+        if (block != caretBlock_) {
+            const auto& styles = document_.styles();
+            const bool was = caretBlock_ < styles.size() && styles[caretBlock_].role == Role::code;
+            caretBlock_ = block;
+            if (was || styles[block].role == Role::code) queueCode(true);
+        }
+    }
+
+    // After a typed character reached the model: shortcuts, the slash menu and the toolbar timer.
+    void typed(WPARAM character) {
+        if (replacing_ || composing_ || !editable_) return;
+        noteTyping();
+        if (character >= 32 && autoformat_) {
+            const auto range = selection();
+            const int caret = range.start;
+            if (range.start == range.end && caret > 0 && document_.text()[caret - 1] == static_cast<char16_t>(character)) {
+                if (const auto shortcut = typedShortcut(document_, caret)) {
+                    closeSlash();
+                    applyShortcut(*shortcut, range);
+                } else if (character == L'/' && !slash_.visible() && slashAllowed(caret - 1)) {
+                    openSlash(caret - 1);
+                }
+            }
+        }
+        if (slash_.visible()) slashRefresh();
+        refreshFormat();
+    }
+
+    // One semantic edit: Rich Edit gets the same change the model made, then the new style.
+    bool applyShortcut(const Shortcut& shortcut, TextRange before) {
+        const TextRange range{shortcut.cuts.front().start, shortcut.cuts.back().end};
+        int removed{};
+        for (const auto& cut : shortcut.cuts) removed += cut.end - cut.start;
+        const int caret = document_.convert(shortcut, before);
+        if (caret < 0) return false;
+        const int length = range.end - range.start - removed + static_cast<int>(shortcut.insert.size());
+        const auto& text = document_.text();
+        const std::wstring value(text.begin() + range.start, text.begin() + range.start + length);
+        replacing_ = true;
+        SendMessageW(editor_, EM_SETSEL, range.start, range.end);
+        SendMessageW(editor_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(value.c_str()));
+        const auto block = document_.blockAt(range.start);
+        project(block, block);
+        SendMessageW(editor_, EM_SETSEL, caret, caret);
+        replacing_ = false;
+        inlineMask_ = 0;
+        changed();
+        refreshFormat(true);
+        trace_.mark("Autoformat");
+        return true;
+    }
+
+    // chrome=new: Enter at the end of a heading starts a plain paragraph, as most editors do.
+    bool headingEnd() const {
+        if (!editable_ || composing_ || replacing_ || document_.styles().empty()) return false;
+        const auto range = selection();
+        if (range.start != range.end) return false;
+        const auto block = document_.blockAt(range.start);
+        const auto role = document_.styles()[block].role;
+        const int end = document_.start(block + 1) - (block + 1 < document_.blocks().size() ? 1 : 0);
+        return range.start == end && (role == Role::title || role == Role::heading2 || role == Role::heading3);
+    }
+
+    void plainAfterHeading() {
+        const auto range = selection();
+        const auto block = document_.blockAt(range.start);
+        const auto role = document_.styles()[block].role;
+        if (block == 0 || range.start != document_.start(block) ||
+            (role != Role::title && role != Role::heading2 && role != Role::heading3)) return;
+        document_.settle(block, {});
+        project(block, block);
+        refreshFormat(true);
+    }
+
+    // Enter after ``` (and a language name) makes a code paragraph instead of a new line.
+    bool fence() {
+        if (!autoformat_ || composing_ || replacing_ || !editable_ || GetKeyState(VK_SHIFT) < 0) return false;
+        const auto range = selection();
+        if (range.start != range.end) return false;
+        const auto shortcut = fenceShortcut(document_, range.start);
+        return shortcut && applyShortcut(*shortcut, range);
+    }
+
+    bool slashAllowed(int at) const {
+        if (at < 0 || document_.styles().empty()) return false;
+        const auto block = document_.blockAt(at);
+        if (document_.styles()[block].role == Role::code) return false;
+        if (at == document_.start(block)) return true;
+        const auto before = document_.text()[at - 1];
+        return before == u' ' || before == u'\t' || before == 0xA0;
+    }
+
+    // The top-left of position's line and the bottom of that line, on screen.
+    std::pair<POINT, POINT> lineBox(int position) const {
+        POINTL top{};
+        SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&top), position);
+        const auto line = SendMessageW(editor_, EM_EXLINEFROMCHAR, 0, position);
+        const auto next = SendMessageW(editor_, EM_LINEINDEX, line + 1, 0);
+        LONG bottom = top.y + MulDiv(dip(30), surface_.zoom, 100);
+        if (next >= 0) {
+            POINTL below{};
+            SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&below), next);
+            if (below.y > top.y) bottom = below.y;
+        }
+        POINT first{top.x, top.y}, last{top.x, bottom};
+        ClientToScreen(editor_, &first);
+        ClientToScreen(editor_, &last);
+        return {first, last};
+    }
+
+    void openSlash(int at) {
+        ensureSlash();
+        bubble_.hide();
+        const auto box = lineBox(at);
+        slashAt_ = at;
+        slash_.open(box.first, box.second.y, quick_);
+        trace_.mark("SlashOpened");
+    }
+
+    void closeSlash() {
+        slash_.close();
+        slashAt_ = -1;
+    }
+
+    // Filters by the characters after the slash, read from Rich Edit: the model may be one
+    // keystroke behind while a selection change is reported.
+    void slashRefresh() {
+        if (!slash_.visible() || slashAt_ < 0) return closeSlash();
+        CHARRANGE range{};
+        SendMessageW(editor_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&range));
+        if (range.cpMin != range.cpMax || range.cpMin <= slashAt_ || range.cpMin - slashAt_ > 32) return closeSlash();
+        std::wstring typedText;
+        try {
+            typedText = readEditorRange(editor_, slashAt_, range.cpMin);
+        } catch (...) {
+            return closeSlash();
+        }
+        if (typedText.empty() || typedText.front() != L'/' || typedText.find_first_of(L"\r\n") != std::wstring::npos ||
+            (typedText.size() > 1 && typedText[1] == L' ')) return closeSlash();
+        if (!slash_.filter(std::wstring_view(typedText).substr(1))) closeSlash();
+    }
+
+    void applySlash(UINT id) {
+        const int at = slashAt_;
+        const auto range = selection();
+        closeSlash();
+        if (!id || at < 0 || range.start != range.end || range.start <= at || !editable_ || composing_) return;
+        Shortcut shortcut{{{at, range.start}}};
+        if (id >= roleBase && id <= roleBase + 6) shortcut.role = static_cast<Role>(id - roleBase);
+        else if (id == dateCommand) {
+            const auto date = todayText();
+            shortcut.insert.assign(date.begin(), date.end());
+        }
+        if (!applyShortcut(shortcut, range)) return;
+        trace_.mark("SlashApplied");
+        if (id == ribbon || id == question) command(id);
+    }
+
+    // Keys for the slash menu and the bubble while Rich Edit has focus. True when consumed.
+    bool popupKey(WPARAM key) {
+        if (slash_.visible()) {
+            switch (key) {
+            case VK_UP: slash_.move(-1); return true;
+            case VK_DOWN: slash_.move(1); return true;
+            case VK_RETURN:
+            case VK_TAB: applySlash(slash_.chosen()); return true;
+            case VK_ESCAPE: closeSlash(); return true;
+            case VK_LEFT: case VK_RIGHT: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+                closeSlash();
+                return false;
+            default: return false;
+            }
+        }
+        if (bubble_.keyboardMode()) return bubble_.keyboard(key);
+        if (bubble_.visible() && key == VK_ESCAPE) {
+            bubble_.hide();
+            return true;
+        }
+        return false;
+    }
+
+    void closePopups() {
+        closeSlash();
+        bubble_.hide();
+    }
+
+    bool selectionInCode(TextRange range) const {
+        const auto& styles = document_.styles();
+        if (styles.empty()) return false;
+        for (auto i = document_.blockAt(range.start); i <= document_.lastSelected(range); ++i)
+            if (styles[i].role == Role::code) return true;
+        return false;
+    }
+
+    void mouseSelection() {
+        const auto range = selection();
+        if (range.start != range.end) showBubble(false);
+        else bubble_.hide();
+    }
+
+    void showBubble(bool keyboard) {
+        if (!modern() || !editable_ || composing_ || !shownStyle(editor_)) return;
+        const auto range = selection();
+        if (!keyboard && range.start == range.end) return bubble_.hide();
+        if (selectionInCode(range)) {
+            bubble_.hide();
+            if (keyboard) status(L"Selection actions are not available in code.");
+            return;
+        }
+        closeSlash();
+        ensureBubble();
+        bubble_.quick(quick_);
+        refreshFormat(true);
+        const auto first = lineBox(range.start);
+        const auto last = lineBox(range.end > range.start ? range.end - 1 : range.end);
+        RECT bounds{};
+        GetWindowRect(editor_, &bounds);
+        bubble_.show(first.first, last.second, bounds, keyboard);
+        bubbleRange_ = range;
+        trace_.mark("BubbleShown");
+    }
+
+    void noteTyping() {
+        if (!hideTyping_ || !formatBar_.created() || !formatBar_.shown()) {
+            typingSince_ = 0;
+            return;
+        }
+        const auto now = GetTickCount64();
+        if (!typingSince_ || now - typedLast_ > typingPause) typingSince_ = now;
+        typedLast_ = now;
+        if (now - typingSince_ < concealAfter) return;
+        if (!GetCursorPos(&concealedAt_)) concealedAt_ = {};
+        formatBar_.conceal(motion_.animated());
+        typingSince_ = 0;
+        trace_.mark("ToolbarConcealed");
+    }
+
+    void revealToolbar() {
+        if (!formatBar_.created() || !formatBar_.concealed()) return;
+        formatBar_.reveal();
+        typingSince_ = 0;
+        trace_.mark("ToolbarRevealed");
+    }
+
+    // A pointer move, on screen, from the message itself: a move Windows synthesises while the
+    // page scrolls under a still pointer has the same position and never reveals the toolbar.
+    void pointerMoved(POINT at) {
+        if (formatBar_.created() && formatBar_.concealed() &&
+            std::abs(at.x - concealedAt_.x) + std::abs(at.y - concealedAt_.y) > dip(4)) revealToolbar();
+    }
+
+    // The code block under the pointer gets a Copy chip. position is the editor's client point.
+    void hovered(LPARAM position) {
+        if (document_.styles().empty()) return;
+        POINTL at{GET_X_LPARAM(position), GET_Y_LPARAM(position)};
+        const auto offset = static_cast<int>(SendMessageW(editor_, EM_CHARFROMPOS, 0, reinterpret_cast<LPARAM>(&at)));
+        if (offset < 0) return;
+        const auto& styles = document_.styles();
+        const auto block = document_.blockAt(std::min(offset, static_cast<int>(document_.text().size())));
+        if (block == hoverBlock_) return;
+        const bool was = hoverBlock_ < styles.size() && styles[hoverBlock_].role == Role::code;
+        hoverBlock_ = block;
+        if (was || styles[block].role == Role::code) queueCode(true);
+    }
+
+    void queueCode(bool force) {
+        if (!modern() || codeQueued_ || !editor_) return;
+        if (!force && !codeShown_) {
+            const auto& styles = document_.styles();
+            const bool caret = !styles.empty() && currentStyle().role == Role::code;
+            const bool hover = hoverBlock_ < styles.size() && styles[hoverBlock_].role == Role::code;
+            if (!caret && !hover) return;
+        }
+        codeQueued_ = PostMessageW(window_, codeMessage, 0, 0) != FALSE;
+    }
+
+    // A language label and a Copy button at the top right of the code block holding the
+    // caret and of the one under the pointer.
+    void updateCodeChips() {
+        codeQueued_ = false;
+        const auto& styles = document_.styles();
+        std::vector<std::pair<std::size_t, std::size_t>> runs;
+        if (!focus_ && !replacing_ && shownStyle(editor_) && !styles.empty()) {
+            const auto add = [&](std::size_t block) {
+                if (block >= styles.size() || styles[block].role != Role::code) return;
+                auto first = block, last = block;
+                while (first > 0 && styles[first - 1].role == Role::code) --first;
+                while (last + 1 < styles.size() && styles[last + 1].role == Role::code) ++last;
+                if (std::ranges::find(runs, std::pair{first, last}) == runs.end()) runs.push_back({first, last});
+            };
+            add(document_.blockAt(selection().start));
+            add(hoverBlock_);
+        }
+        RECT client{};
+        GetClientRect(editor_, &client);
+        POINT origin{};
+        MapWindowPoints(editor_, window_, &origin, 1);
+        std::size_t used{};
+        for (const auto& [first, last] : runs) {
+            if (used >= codeChipLimit) break;
+            POINTL top{}, bottom{};
+            SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&top), document_.start(first));
+            const int end = document_.start(last + 1) - (last + 1 < styles.size() ? 1 : 0);
+            SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&bottom), end);
+            const int height = dip(24), y = std::max<int>(top.y, 0) + dip(3);
+            if (bottom.y < 0 || top.y > client.bottom || y + height > client.bottom) continue;
+            if (used == codeChips_.size()) {
+                const auto button = CreateWindowExW(0, L"BUTTON", L"Copy code", WS_CHILD | WS_CLIPSIBLINGS | BS_OWNERDRAW,
+                                                    0, 0, 0, 0, window_,
+                                                    reinterpret_cast<HMENU>(static_cast<UINT_PTR>(codeChipBase + used)),
+                                                    instance_, nullptr);
+                if (!button) break;
+                codeChips_.push_back({button});
+            }
+            auto& chip = codeChips_[used++];
+            const auto language = codeLanguage(document_, first, last);
+            chip.first = first;
+            chip.last = last;
+            chip.language.assign(language.begin(), language.end());
+            const auto name = chip.language.empty() ? std::wstring(L"Copy code") : L"Copy " + chip.language + L" code";
+            SetWindowTextW(chip.button, name.c_str());
+            const int width = codeChipWidth(chip.button, chromeFonts_, chip.language);
+            auto above = GetWindow(editor_, GW_HWNDPREV);
+            if (above == chip.button) above = GetWindow(chip.button, GW_HWNDPREV);
+            SetWindowPos(chip.button, above ? above : HWND_TOP, origin.x + client.right - width - dip(8), origin.y + y, width,
+                         height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+            InvalidateRect(chip.button, nullptr, FALSE);
+        }
+        for (auto i = used; i < codeChips_.size(); ++i) ShowWindow(codeChips_[i].button, SW_HIDE);
+        codeShown_ = used;
+    }
+
+    void copyCode(std::size_t first, std::size_t last) {
+        const auto& styles = document_.styles();
+        if (first > last || last >= styles.size()) return;
+        const int begin = document_.start(first);
+        const int end = document_.start(last + 1) - (last + 1 < styles.size() ? 1 : 0);
+        const auto& text = document_.text();
+        const std::wstring code(text.begin() + begin, text.begin() + end);
+        status(writeClipboard(window_, code) ? L"Code copied" : L"Clipboard is busy. Try copying again.");
+    }
+
+    void copyCodeAtCaret() {
+        const auto& styles = document_.styles();
+        if (styles.empty() || currentStyle().role != Role::code) {
+            status(L"Place the caret in a code block to copy it.");
+            return;
+        }
+        auto first = document_.blockAt(selection().start), last = first;
+        while (first > 0 && styles[first - 1].role == Role::code) --first;
+        while (last + 1 < styles.size() && styles[last + 1].role == Role::code) ++last;
+        copyCode(first, last);
+    }
+
+    void copyAsMarkdown() {
+        auto range = selection();
+        if (range.start == range.end) range = {0, static_cast<int>(document_.text().size())};
+        const auto text = markdown(document_, range);
+        if (text.empty()) {
+            status(L"Nothing to copy.");
+            return;
+        }
+        status(writeClipboard(window_, std::wstring(text.begin(), text.end())) ? L"Copied as Markdown"
+                                                                               : L"Clipboard is busy. Try copying again.");
+    }
+
+    static std::wstring todayText() {
+        wchar_t text[64]{};
+        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, L"ddd d MMM yyyy", text, 64, nullptr);
+        return text;
+    }
+
+    void insertDate() {
+        if (!editable_ || composing_) return;
+        const auto date = todayText();
+        SendMessageW(editor_, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(date.c_str()));
+    }
+
     Motion motion_;
     MotionMode motionMode_{};
     HMENU motionMenu_{};
@@ -2391,6 +3980,52 @@ private:
     UINT findMessage_ = RegisterWindowMessageW(FINDMSGSTRINGW);
     FINDREPLACEW find_{};
     wchar_t query_[513]{};
+    // chrome=new (U1, U2).
+    struct Target {
+        Action action{Action::none};
+        NoteId note{};
+    };
+    struct Trashed {
+        NoteId note{};
+        std::wstring title;
+        bool active{};
+    };
+    ChromeFonts chromeFonts_;
+    Reader reader_;
+    Palette palette_;
+    FindBar findBar_;
+    Toast toast_;
+    LibraryView library_;
+    ChromeButton searchPill_, overflow_, formatLook_, studyLook_, doneLook_, retryLook_, copyLook_;
+    // chrome=new U3.
+    struct CodeChip {
+        HWND button{};
+        std::size_t first{}, last{};
+        std::wstring language{};
+    };
+    FormatBar formatBar_;
+    Bubble bubble_;
+    SlashMenu slash_;
+    FormatState formatState_{};
+    std::vector<CodeChip> codeChips_;
+    Canvas chipCanvas_;
+    HMENU paperPopup_{}, inkPopup_{};
+    RECT marginRule_{};
+    TextRange bubbleRange_{};
+    POINT concealedAt_{};
+    ULONGLONG typingSince_{}, typedLast_{};
+    std::size_t hoverBlock_{SIZE_MAX}, caretBlock_{SIZE_MAX}, codeShown_{};
+    int slashAt_{-1};
+    WPARAM swallowChar_{};
+    bool chromeQueued_{};
+    bool toolbarOn_{true}, hideTyping_{true}, autoformat_{true}, altReveal_{}, quietArmed_{}, codeQueued_{}, studyLayout_{};
+    Canvas titleCanvas_;
+    HBRUSH paperBrush_{};
+    HWND paletteReturn_{};
+    Target target_{};
+    std::optional<Trashed> trashed_;
+    int captionHot_{}, captionDown_{}, pageLeft_{};
+    bool active_{true}, ncTracking_{}, libraryHidden_{}, targeted_{}, failedTargeted_{};
     HWND findWindow_{};
     HINSTANCE instance_;
     Activation& activation_;

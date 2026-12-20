@@ -10,13 +10,16 @@ struct Notebook {
     std::string title;
     Appearance defaults;
 };
-enum class Mutation { create, rename, remove, discard, move, up, down, bookUp, bookDown };
+// renameNote sets the manual title of a note that is not open in the editor; an
+// empty name returns it to its first line.
+enum class Mutation { create, rename, remove, discard, move, up, down, bookUp, bookDown, renameNote };
 struct LibraryChange {
     Mutation kind{};
     NoteId notebook{};
     std::string name{};
 };
-enum class SearchMode { words, prefix, literal };
+// typing: words, with a prefix match on the last word only (the word still being typed).
+enum class SearchMode { words, prefix, literal, typing };
 enum class Scope { both, titles, body };
 struct Cursor {
     std::int64_t key{};
@@ -30,6 +33,12 @@ struct LibraryQuery {
     SearchMode mode{};
     Scope scope{};
     Cursor after{};
+    // Fills Hit snippet, edited, ribbons and questions for title listings.
+    bool details{};
+    // Fills Page counts, trashed and total.
+    bool counts{};
+    // Rows per title listing page; 0 keeps the default of 50. At most 1000.
+    unsigned limit{};
 };
 struct Hit {
     NoteId note{}, notebook{};
@@ -38,12 +47,22 @@ struct Hit {
     Cursor cursor;
     std::u16string excerpt{}, match{};
     int offset{};
+    // Set by LibraryQuery::details. A list may later release a far row's snippet and clear it.
+    bool detailed{};
     std::int64_t revision{};
+    // With LibraryQuery::details: up to 140 UTF-16 units after the title, the
+    // newest checkpoint time as SQLite UTC text (empty when none), and mark counts.
+    std::u16string snippet{};
+    std::string edited{};
+    int ribbons{}, questions{};
 };
 struct Page {
     std::vector<Notebook> books;
     std::vector<Hit> hits;
     bool more{};
+    // With LibraryQuery::counts: live notes per notebook, notes in Trash, and all live notes.
+    std::vector<std::pair<NoteId,int>> counts;
+    int trashed{}, total{};
 };
 using Progress = std::function<void(int scanned, int found)>;
 Page browse(const std::filesystem::path& directory, const LibraryQuery& query,

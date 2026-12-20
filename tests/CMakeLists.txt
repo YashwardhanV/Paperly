@@ -67,3 +67,10 @@ target_compile_definitions(paperly_uia_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
 target_link_libraries(paperly_uia_test PRIVATE ole32 oleacc oleaut32 uuid user32)
 paperly_first_party(paperly_uia_test)
 add_test(NAME ui_accessibility COMMAND paperly_uia_test)
+
+# U3: typed shortcuts, one-step undo, history limits and Copy as Markdown.
+add_executable(paperly_shortcuts_test shortcuts_test.cpp)
+target_compile_definitions(paperly_shortcuts_test PRIVATE NOMINMAX)
+target_link_libraries(paperly_shortcuts_test PRIVATE paperly_store)
+paperly_first_party(paperly_shortcuts_test)
+add_test(NAME ui_shortcuts COMMAND paperly_shortcuts_test)

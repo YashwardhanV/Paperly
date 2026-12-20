@@ -11,6 +11,9 @@ void nameControl(HWND control, const wchar_t* name);
 void setRole(HWND control, LONG role);
 void setState(HWND control, DWORD state);
 void describeControl(HWND control, const wchar_t* name, LONG role, DWORD state);
+// Names one child of a control's MSAA client object, such as a toolbar button (1-based), and
+// tells listeners that the name changed.
+void nameChild(HWND control, LONG child, const wchar_t* name);
 // Removes the annotations before a control is destroyed or reused.
 void clearAnnotations(HWND control);
 

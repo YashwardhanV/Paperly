@@ -16,6 +16,18 @@ struct HistoryEdit {
     int inserted{};
 };
 
+// A typed shortcut (U3): the characters that asked for formatting, and the formatting.
+struct Shortcut {
+    // Typed characters to remove: ascending, not overlapping, inside one paragraph.
+    std::vector<TextRange> cuts;
+    // Text placed where the first cut was, such as today's date from the slash menu.
+    std::u16string insert{};
+    // The paragraph's new role.
+    std::optional<Role> role{};
+    // Marks the text between the first and the last cut.
+    std::optional<SpanKind> kind{};
+};
+
 class EditorDocument {
 public:
     void reset(std::u16string text = {}, std::vector<BlockId> blocks = {}, std::vector<InlineSpan> spans = {},
@@ -28,6 +40,16 @@ public:
     bool toggle(TextRange selection, SpanKind kind);
     bool marked(TextRange range, SpanKind kind) const;
     bool indentCode(TextRange selection, bool outdent, TextRange& result);
+    // Applies a typed shortcut as one undo step: undo restores the typed characters with the
+    // paragraph's style and spans, and redo applies it again. selection is the selection the
+    // shortcut was typed with. Returns the caret afterwards, or -1 when the shortcut does not
+    // fit the text, which is then unchanged.
+    int convert(const Shortcut& shortcut, TextRange selection);
+    // Sets the style of the paragraph the last edit created, without an undo step of its own:
+    // undoing that edit removes the paragraph, and redoing it restores this style with it.
+    void settle(std::size_t block, BlockStyle style) {
+        if (block < styles_.size()) styles_[block] = style;
+    }
     const std::vector<BlockStyle>& styles() const { return styles_; }
     std::size_t blockAt(int position) const;
     int start(std::size_t i) const {

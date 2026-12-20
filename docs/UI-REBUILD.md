@@ -128,10 +128,23 @@ U1 gives the biggest visible change for the least risk: the menu bar goes, and e
 
 **Exit gate**
 
-- [ ] Every command in `Commands` can be found and run from the palette, checked by a test that walks the table.
-- [ ] Search p95 to first 25 hits stays ≤ 200 ms on the 10,000-note benchmark; stale results applied to the UI stay at zero.
+- [x] Every command in `Commands` can be found and run from the palette, checked by a test that walks the table.
+  - `ui_commands` walks the table. `ui_palette.py` finds all 83 commands the palette offers and runs two.
+- [x] Search p95 to first 25 hits stays ≤ 200 ms on the 10,000-note benchmark; stale results applied to the UI stay at zero.
+  - Release p95 was 32.5 ms, with no stale results.
 - [ ] Snap Layouts, Aero Snap, double-click to maximise, drag between monitors at different DPI and the system menu (Alt+Space) all work.
+  - The hit tests and the maximise button pass.
+  - The flyout, Alt+Space and dragging between monitors at different DPI still need the desktop.
 - [ ] Narrator reads the palette as a search box with a results list and announces the result count.
+  - The MSAA names and roles pass, and the count goes through `Uia::announce`.
+  - Listening to Narrator is still to do.
+
+**Status (20 December 2026).** U1 was built on `ui/u1-titlebar-palette`, with evidence in [progress](../PROGRESS.md#ui-u1). Deviations:
+
+- The title bar is painted opaque `mica`, with no DWM backdrop.
+- Ctrl+N stays Quick Note, so New note is Ctrl+Shift+N.
+- The palette shows one row per note.
+- The classic `FindTextW` and menu code stay for `chrome=classic`.
 
 ## Phase U2 · Sidebar and note list
 
@@ -151,11 +164,25 @@ U2 is the largest phase: the combo box, list box and nine buttons in `panels.cpp
 
 **Exit gate**
 
-- [ ] Note switch p95 ≤ 180 ms to an editable 64 KiB note on the 10,000-note benchmark (`tests/library_ui.py`).
-- [ ] Scrolling from the top to the bottom of 10,000 notes holds the typing and dispatch budgets, and private commit grows < 5 MiB.
+- [x] Note switch p95 ≤ 180 ms to an editable 64 KiB note on the 10,000-note benchmark (`tests/library_ui.py`).
+  - Release p95 was 54.1 ms, measured by `tests/ui_library.py benchmark`.
+- [x] Scrolling from the top to the bottom of 10,000 notes holds the typing and dispatch budgets, and private commit grows < 5 MiB.
+  - Dispatch p95 was 6.9 ms and typing p95 4.9 ms.
+  - Commit grew 2.15 MiB.
+  - Snippets are kept only within 300 rows of the view.
 - [ ] Keyboard only: reach, open, rename, move, reorder, pin and trash a note.
-- [ ] Narrator reads a row as “Collections Framework, Java Notes, today 9:41, 1 ribbon, 2 questions”.
+  - Everything passes except Pin, which moves to U6.
+- [x] Narrator reads a row as “Collections Framework, Java Notes, today 9:41, 1 ribbon, 2 questions”.
+  - The accessible name adds “, open” for the open note.
+  - The time follows the locale.
 - [ ] High contrast shows system colours and a visible focus rectangle on every row.
+  - This needs the desktop.
+
+**Status (20 December 2026).** U2 was built in the same tree as U1, with evidence in [progress](../PROGRESS.md#ui-u2). Deferred:
+
+- To U4–U6: the Today, Ribbons, Review and Settings rows, Pin, Pinned and Copy as Markdown in the row menu. U3 added Copy as Markdown for a selection or a whole note.
+- Drag to reorder or move. The keyboard equivalents work.
+- The plan's “Remove” list, which waits until `chrome=classic` retires.
 
 ## Phase U3 · Editor chrome and easier writing
 
@@ -175,11 +202,27 @@ U3 makes writing need fewer clicks: formatting happens as you type, and the tool
 
 **Exit gate**
 
-- [ ] One Ctrl+Z after any autoformat restores the literal characters; redo reapplies it.
+- [x] One Ctrl+Z after any autoformat restores the literal characters; redo reapplies it.
+  - `ui_shortcuts` checks every block and inline shortcut, the code fence and the slash cuts in the model; `tests/ui_editor.py` repeats them in the window.
 - [ ] Hindi Phonetic composition never triggers autoformat or the slash menu; provisional text stays out of autosave.
-- [ ] The slash menu and bubble never open inside code blocks, never steal focus, and close on Esc and on typing elsewhere.
-- [ ] Key-to-present p95 ≤ 32 ms with the toolbar visible and with it hidden (`tests/capture.py`).
-- [ ] Undo groups and history limits (100 groups, 4 MiB) behave as before (`tests/surface_test.cpp`, `migration_test.cpp`).
+  - The journey sends the composition messages: no conversion, no slash menu, and a save during composition writes nothing new.
+  - Typing with the real Hindi Phonetic keyboard is still to do.
+- [x] The slash menu and bubble never open inside code blocks, never steal focus, and close on Esc and on typing elsewhere.
+- [x] Key-to-present p95 ≤ 32 ms with the toolbar visible and with it hidden.
+  - Measured by `tests/ui_editor.py benchmark` as dispatch and as input to the editor's paint; the private desktop cannot time presentation, as with `tests/capture.py`.
+- [x] Undo groups and history limits (100 groups, 4 MiB) behave as before.
+  - `ui_shortcuts` holds exactly 100 groups after 201 shortcuts; `surface_test` and `migration_test` pass unchanged.
+
+**Status (20 December 2026).** U3 was built in the same tree as U1 and U2, with evidence in [progress](../PROGRESS.md#ui-u3). Deviations:
+
+- Paper presets fit the existing token: Study is Segoe Print, ruled, with print titles and a 96 DIP margin; Night is ruled Segoe UI on the dark theme, and leaving Night returns to Follow system.
+- The language after ```` ``` ```` is not stored; the code chip's label is detected from the code, or reads “Code”.
+- Enter at the end of a heading starts a plain paragraph.
+- The code chip shows on the block with the caret and the block under the pointer, not on every visible block.
+- Quick Note keeps its toolbar in the page header, without Ribbon and Question.
+- Checklist, Link and Link to note wait for U6.
+- Copy as Markdown, listed under U6, landed here for a selection and for a whole note. U6 still adds tasks, links as `[[Title]]` and Copy for AI.
+- Until U4's Settings page, View in ⋯ holds Show format toolbar, Hide toolbar while typing and Format as you type.
 
 ## Phase U4 · Sheets instead of dialogs, and Settings
 

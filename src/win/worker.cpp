@@ -90,6 +90,7 @@ void Worker::run(HWND window, const std::wstring& profile) {
             case Operation::trashList: result.inbox = store->inbox(request.offset, true); break;
             case Operation::reinstate: store->trash(request.note.id, false); break;
             case Operation::emptyTrash: store->emptyTrash(); break;
+            case Operation::purge: store->purge(request.note.id); break;
             case Operation::backup: store->backup(request.path); break;
             case Operation::restoreLibrary: break;
             }

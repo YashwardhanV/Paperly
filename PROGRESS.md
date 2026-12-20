@@ -1,5 +1,155 @@
 # Paperly progress
 
+<a id="ui-u3"></a>
+## UI rebuild U3 / Editor chrome and easier writing / 20 December 2026
+
+**Built in the same tree as U1 and U2 and committed with them on `ui/u1-titlebar-palette`. `chrome=new` gains a format toolbar, paper styles, format as you type, a slash menu, a selection bubble, code block and margin chips, quiet saving and a toolbar that hides while you type. `chrome=classic` stays the default and passed every existing suite.**
+
+- **New modules:**
+  - `ToolStrip`: a native Toolbar painted through Canvas. Windows keeps hit testing, tooltips, focus and the button names and checked states Narrator reads.
+  - `FormatBar`: the toolbar row. It follows the selection, moves low-use buttons into ⋯ when narrow, and fades.
+  - `Bubble` and `SlashMenu`: non-activating popups. Rich Edit keeps keyboard focus; the window routes their keys.
+  - `shortcuts.cpp` in the store: typed shortcuts, the code language label and Copy as Markdown, all pure functions.
+- **Model:** `EditorDocument::convert` applies a shortcut as one undo step. Undo restores the typed characters with the paragraph's style, spans and annotations; redo applies it again. `settle` gives the paragraph after a heading a plain style inside the same step.
+- **Toolbar:** paragraph style, Bold, Italic, Highlight, List, Quote, Code, list depth, alignment, Ribbon, Question and the paper menu. It is made on a 1 ms timer after the editor takes input, so the first paint never waits for it.
+- **Format as you type:** `# `, `## `, `### `, `- `, `* ` and `> ` at the start of a plain paragraph; `**bold**`, `_italic_` and `==highlight==`; ```` ``` ```` and Enter for code. Never in code, while composing, or with the setting off.
+- **Slash menu:** Heading 1–3, List, Quote, Code, Ribbon, Question and Today's date, filtered as you type.
+- **Selection bubble:** Bold, Italic, Highlight, Ribbon, Ask a question and Copy as Markdown, after a mouse selection or with Ctrl+.
+- **Chips:** code blocks get a language label and Copy (CF_UNICODETEXT with CRLF). Ribbons and questions are 28 DIP owner-drawn chips named for Narrator.
+- **Quiet saving:** the footer says “Saved”; “Saving…” appears only after 400 ms, and neither is announced.
+
+### U3 exit gate
+
+- **One-step undo.** `ui_shortcuts` converts all six block prefixes, the three inline marks, the code fence and the slash cuts. One undo restores the typed characters and redo reapplies, with neighbouring spans and annotations moving and returning. The [journey](out/ui-u3-gcc-release/evidence/ui-editor/ui-editor-journey-benchmark.json) repeats this in the window and checks the saved blocks and spans.
+- **Composition.** The journey sends the composition messages with `# ` and `/`: nothing converts, no slash menu opens, and a save during composition writes nothing new. Real Hindi Phonetic input is still to do.
+- **Code, focus and Esc.** Nothing converts in a code block, and neither the slash menu nor the bubble opens there. Focus stays in the editor with the slash menu and the bubble open, including a click on a bubble button. Esc closes both, and Esc on the slash menu leaves a literal `/`. Moving the caret away closes the slash menu; typing closes the bubble.
+- **Typing budget.** In Release on a 64 KiB note, typing dispatch p95 was 2.05 ms with the toolbar shown and 1.35 ms with it hidden. From input to the editor's paint, p95 was 5.99 ms and 4.33 ms. The budget is 32 ms ([samples](out/ui-u3-gcc-release/evidence/ui-editor/benchmark/typing.csv)). The private desktop cannot time presentation, as with `tests/capture.py`.
+- **History limits.** After 201 shortcuts with typing between them, undo holds exactly 100 groups and stays under 4 MiB. A shortcut after a 3 MiB paste still undoes in one step. `surface_test` and `migration_test` pass unchanged.
+
+### Other checks
+
+- **Debug and Release ([Debug log](out/ui-u3-gcc-debug/evidence/results.log), [Release log](out/ui-u3-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u3` passed in both: the 11 CTest suites, the export journeys, the classic library journey, motion, the U0–U3 journeys and all seven capture modes. Release kept the earlier budgets: palette search p95 33.2 ms, note switch p95 48.0 ms, classic indexed search p95 13.7 ms and 100 capture cycles at p95 paste 57.2 ms. Quick Note first paint had a median of 58.8 ms in `chrome=new` against 51.0 ms in classic, the same gap as U2: the toolbar arrives after the first paint.
+- **Commands.** Fifteen new commands (300–314), each findable in the palette. Ctrl+. is the only new key. The classic menus and accelerators still match Phase 8.
+- **Screens.** [Captures](out/ui-u3-evidence/dev/screens/screens) of the page, the bubble and the slash menu in light and dark, Study paper, a narrow window with ⋯, and Quick Note. They found three bugs, all fixed: labelled toolbar buttons had no width, the code chip sat under the editor, and list bullets kept the previous theme's background.
+
+### Decisions and deviations
+
+- **Paper presets** use the existing appearance token. Notebook is Segoe Print, ruled, with a cursive title; Clean is Segoe UI with no rules; Study is Segoe Print, ruled, with print titles, a 96 DIP margin and a margin rule; Night is ruled Segoe UI on the dark theme. Leaving Night returns the theme to Follow system. Anything else, including the default, reads “Aa Paper”. In ⋯ › View the paper menu replaces the typeface, title and ruling toggles; the palette keeps them.
+- **Code language.** The language typed after ```` ``` ```` is not stored, because `attr_json` is not read or written yet. The chip detects 12 languages from strong signs, or reads “Code”.
+- **Enter after a heading** starts a plain paragraph. Classic keeps the heading.
+- **Chips on demand.** A code chip shows on the block with the caret and the block under the pointer, so it never covers other code. “Copy code block” in the palette is the keyboard path.
+- **Quick Note** keeps its toolbar in the page header, without Ribbon and Question.
+- **Hide while typing** waits for 2 s of typing; a pause over 1.5 s starts again. The row keeps its space so the page never moves. Alt brings it back without opening the palette, and so does a pointer move.
+- **Settings** until U4: ⋯ › View has Show format toolbar, Hide toolbar while typing and Format as you type (`toolbar`, `hideToolbar` and `autoformat` in `writing.ini`).
+- **Deferred to U6:** Checklist (`[ ] ` and the slash menu), Link in the bubble and Link to note.
+- **Shared fix:** `Surface::project` now formats each style run's last paragraph mark. Classic suites passed again with it.
+- **Tests:** chrome=new journeys wait for “Saved” instead of “Saved to Inbox”. `ui_commands` ranks “Paper: Night” before the Dark theme's keyword for “night”.
+
+### Not yet checked
+
+These need the interactive desktop:
+
+- Typing with the Hindi Phonetic keyboard.
+- Narrator speaking the toolbar, the slash menu and the bubble.
+- High contrast on the toolbar, chips and popups.
+- 150 % and 200 % scaling, and a real drag selection and pointer move.
+
+
+<a id="ui-u1"></a><a id="ui-u2"></a>
+## UI rebuild U1 and U2 / Title bar, palette, sidebar and note list / 20 December 2026
+
+**Branch `ui/u1-titlebar-palette`, committed together with U3. `chrome=new` has no menu bar, a custom title bar, the Ctrl+K palette, an in-note find bar, a sidebar and a rich note list. `chrome=classic` stays the default and passed every existing suite.**
+
+U2 is in the same tree as U1 because both rewrite the same parts of `main.cpp`. The plan asks for one branch per phase; splitting is still possible at commit time.
+
+- **New modules:**
+  - `Reader`: a reader thread and generation check for the palette.
+  - `Palette`: a popup with a native EDIT and an owner-data ListView. It shows Notes, Commands and Notebooks.
+  - `FindBar`: replaces `FindTextW` in `chrome=new`.
+  - `Toast`: Undo after moving a note to Trash.
+  - `LibraryView`: the sidebar and the note list, both owner-data ListViews with custom draw.
+  - `ui.cpp`: chrome fonts, friendly dates and the canvas buttons.
+- **Store:**
+  - `browse()` can return row details: a 140-unit snippet after the title, the newest checkpoint time, and ribbon and question counts. It can also return per-notebook counts.
+  - `Store::purge` deletes a trashed note forever.
+  - Notes in a notebook keep their manual order. Inbox, Recent and Trash list by activity.
+- **Model:** `Panels` stays the library model in `chrome=new`. The reader thread, the keyset cursors and the generation check are unchanged; `LibraryView` only draws them.
+
+### U1 exit gate
+
+- **Commands.** Two checks cover this:
+  - [ui_commands](out/ui-u1-evidence/release-verify.log) walks the `Commands` table. Every command that is not contextual is found first by its own title, and contextual row commands stay hidden.
+  - [The journey](out/ui-u1-evidence/release/ui-palette-journey-benchmark-quick.json) walks every command the palette offers. That is 83, each found by its title. It then runs “Theme: dark” and “Theme: light” from the palette and reads the paper pixels.
+- **Search.** Search was benchmarked on the 10,000-note library in [Release](out/ui-u1-evidence/release/benchmark/palette-times.csv):
+  - Palette search to the first results: p95 32.5 ms by the wall clock, against 200 ms. From request to applied, by the app's own trace, p95 was 21.1 ms.
+  - Stale results applied: zero, checked from the request and result serials during rapid query replacement.
+- **Window.** The journey checks hit testing: `HTCAPTION`, `HTCLOSE`, `HTMAXBUTTON`, `HTMINBUTTON` and `HTTOP`, also when maximised. A press and release on the maximise button maximises and then restores the window. Alt alone opens the palette in command mode.
+- **Narrator.** The palette's query reads as editable text named “Search notes, notebooks and commands”, and its results read as a list named “Results”, through MSAA. The result count is announced through `Uia::announce`.
+
+### U2 exit gate
+
+All figures are from the [10,000-note Release benchmark](out/ui-u2-evidence/release/ui-library-journey-benchmark.json).
+
+- **Note switch.** Enter on a row to an editable 64 KiB note took p95 54.1 ms, against 180 ms ([samples](out/ui-u2-evidence/release/benchmark/library-switch.csv)).
+- **Scrolling 10,000 rows:**
+  - Dispatch p95 was 6.9 ms, and `WM_CHAR` dispatch into the open note with every row loaded was p95 4.9 ms, both against 32 ms.
+  - Private commit grew 2.15 MiB, against < 5 MiB. Private working set at the end was 12.1 MiB.
+  - Back at the top, the trimmed snippets were read in again.
+- **Keyboard only.** By keyboard alone, the journey reaches, opens, renames (both the open note and another one), moves, reorders, trashes, undoes, restores and deletes forever. Pin is deferred, as described below.
+- **Narrator row.** The accessible name of a row is “Collections Framework, Java Notes, today 13:22, 1 ribbon, 2 questions, open”. Narrator reads this name. The time follows the user's locale. Sidebar rows read, for example, “Java Notes, notebook, 3 notes”.
+
+### Fixes found by the Release benchmark
+
+- **Snippet capacity.** The first U2 Release run grew private commit by 47.9 MiB while scrolling, and ended at 56.6 MiB private working set.
+  - Cause: each snippet appended a whole 2 KiB block and then called `resize()`. Rows are moved into the list, so every one of 10,000 rows kept a ~4 KiB buffer.
+  - Fix: `details()` now copies only the units it keeps. `library_test` checks the capacity.
+- **Hidden listbox.** `chrome=new` no longer fills the hidden classic results listbox. The selection lives in `Panels`. The scroll dispatch median fell from 3 ms to 0.08 ms.
+- **Row growth.** The loaded rows grow no further than the place's known note count.
+- **Snippet window.** Only rows within 300 of the view keep a snippet. When the user scrolls back, `Panels::refill` reads a page of snippets again through the same reader as paging. Titles, dates and counts, which Narrator reads, stay on every row.
+- **Quick Note.** The library view, the palette and the reader thread are now created only when first needed. Quick Note first paint in Release was 49 ms in classic and 80 ms in `chrome=new` ([before](out/ui-u1-evidence/quick-eager-release/ui-palette-quick.json)). It is now 59.0 ms against 50.0 ms in the full Release run ([after](out/ui-u1-evidence/release/ui-palette-journey-benchmark-quick.json)). A quieter run gave 55.8 ms against 49.5 ms ([isolated](out/ui-u1-evidence/quick-lazy-release/ui-palette-quick.json)). The remaining 6–9 ms has not been broken down yet.
+
+### Other checks
+
+- **Classic, Release ([log](out/ui-u1-evidence/release-verify.log)).** With `chrome=classic` everything passed:
+  - all 10 CTest suites;
+  - export UI and export edge cases;
+  - the library journey and 10,000-note benchmark: indexed search p95 13.9 ms, switch p95 20.4 ms;
+  - motion;
+  - capture: surface, session, durability, hotkey, recovery and large note;
+  - 100 cycles, at p95 paste 56.7 ms and first commit 64.4 ms.
+- **Classic, Debug ([log](out/ui-u1-evidence/classic-debug.log)).** The same suites passed in Debug before the memory fixes. CTest and both new journeys were rerun in Debug after them.
+- **Flag journey.** `ui_foundations.py` now expects no menu bar in `chrome=new` and still reads the U0 pixels for both chromes.
+- **Screens ([folder](out/ui-u1-evidence/screens)).** Captures of the full, rail and drawer layouts, the palette (empty, notes and commands) and the find bar, in light and dark.
+- **Colours.** There are no `RGB()` literals outside `theme.cpp`. Scrollbars follow dark mode.
+- **verify_x64.py** now runs `ui_foundations`, `ui_palette` and `ui_library`, with the benchmarks in Release.
+
+### Deviations from the plan
+
+- **Title bar.**
+  - The title bar is painted opaque `mica`. `DwmExtendFrameIntoClientArea` and the Mica backdrop are not used.
+  - Ctrl+N stays Quick Note, so New note is Ctrl+Shift+N.
+  - The search pill is hidden in Quick Note, and there the palette opens in command mode only.
+- **Palette.** It shows one row per note, plus “+N more matches”, rather than one row per matching block.
+- **Classic code kept.** For `chrome=classic`, the classic `FindTextW`, the menu bar code and the `Panels` controls stay. The plan's “Remove” lists wait until classic retires.
+- **Deferred:**
+  - Sidebar rows: Today, Ribbons, Review and Settings move to U4–U6.
+  - Pin and the Pinned group move to U6. Copy as Markdown arrived in U3 for a selection or a whole note; the row menu entry waits for U6.
+  - Drag to reorder and drag onto a notebook. The keyboard equivalents work.
+- **Smaller changes:**
+  - The edited date is the newest revision checkpoint.
+  - Restore from the Trash row skips the classic confirmation.
+
+### Not yet checked
+
+These need the interactive desktop:
+
+- Narrator speech: the palette count announcement and the row and sidebar names as spoken.
+- High contrast in `chrome=new`: system colours and the focus rectangle on every row.
+- The Snap Layouts flyout, Aero Snap, Alt+Space and dragging between monitors at different DPI.
+- 150 % and 200 % scaling.
+- Pin, from the U2 keyboard gate, until Pin lands.
+
+
 <a id="ui-u0"></a>
 ## UI rebuild U0 / Foundations / 20 December 2026
 

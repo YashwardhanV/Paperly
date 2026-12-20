@@ -9,6 +9,7 @@
 #include <array>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace paperly {
@@ -26,9 +27,16 @@ constexpr UINT ruledPaper = 232, wordWrap = 233;
 constexpr UINT personalFont = 234, cursiveTitle = 235, defaultsCommand = 236, inheritCommand = 237;
 constexpr UINT zoomIn = 238, zoomOut = 239, zoomReset = 240, focusCommand = 241, leaveCommand = 242;
 constexpr UINT pasteCode = 243, sourceCommand = 244, moreCommand = 245;
+// chrome=new only (U1, U2): the palette, the find bar and the note list actions.
+constexpr UINT paletteCommand = 246, commandPalette = 247, closeFind = 248, matchCase = 249;
 constexpr UINT roleBase = 250, alignBase = 260, nestCommand = 264, unnestCommand = 265;
 constexpr UINT inkBase = 270, italicCommand = 280, boldCommand = 281, highlightCommand = 282;
 constexpr UINT motionBase = 290;
+// chrome=new U3: the format toolbar, paper styles, writing settings and the selection bubble.
+// paperBase + 0..3 are Notebook, Clean, Study and Night.
+constexpr UINT toolbarCommand = 300, hideToolbarCommand = 301, autoformatCommand = 302, paperBase = 303;
+constexpr UINT paperMenu = 307, styleMenu = 308, alignMenu = 309, bubbleCommand = 310, copyMarkdown = 311;
+constexpr UINT copyCodeCommand = 312, dateCommand = 313, toolbarOverflow = 314;
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {
@@ -36,6 +44,13 @@ enum PanelCommand : UINT {
     matchInfo, openHit, newPage, createBook, renameBook, removeBook, renamePage, movePage, pageUp,
     pageDown, bookUp, bookDown, toggleSidebar, studyPanel, ribbon, question, outline, revisionMode,
     marksList, gotoMark, reattach, removeMark, panelClose, studyInfo, bookMenu, hideLibrary
+};
+
+// chrome=new note list and sidebar actions. They act on the focused row, so the
+// palette does not list them.
+enum RowCommand : UINT {
+    rowOpen = 440, rowRename, rowMove, rowTrash, rowRestore, rowPurge, rowUp, rowDown, rowNewNote,
+    rowNewBook, rowBookMenu, rowCopyTitle, undoTrash, listDrawer
 };
 
 enum class Menu : unsigned char { none, bar, file, hotkey, edit, library, organize, study, view, motion, format, ink };
@@ -53,11 +68,14 @@ enum CommandFlags : unsigned {
     contextual = 1u << 2,     // Acts on a panel selection or opens a menu; not listed in the palette.
     grayedAtStart = 1u << 3,
     checkedAtStart = 1u << 4,
+    modernOnly = 1u << 5,     // chrome=new only: no classic menu or accelerator.
 };
 
 // What the enabled checks need to know about the window.
 struct CommandState {
-    bool quick{}, conflict{}, canNest{}, canUnnest{};
+    bool quick{}, conflict{}, canNest{}, canUnnest{}, modern{};
+    // U3: the caret is in a code block; text is selected.
+    bool inCode{}, selection{};
 };
 
 struct CommandInfo {
@@ -91,6 +109,13 @@ const wchar_t* menuTitle(Menu menu);
 // Applies every enabled check in the table to the items of menu and its submenus.
 void enableCommands(HMENU menu, const CommandState& state);
 
-std::vector<ACCEL> acceleratorKeys();
-HACCEL createAccelerators();
+// Classic keys by default. modern adds the chrome=new keys such as Ctrl+K.
+std::vector<ACCEL> acceleratorKeys(bool modern = false);
+HACCEL createAccelerators(bool modern = false);
+
+// Commands the palette lists for query, best match first: every word of the
+// query must start a word of the title, or appear in the title or keywords. An
+// empty query lists every command in table order. Contextual commands and those
+// unavailable in state are never listed.
+std::vector<const CommandInfo*> matchCommands(std::wstring_view query, const CommandState& state);
 }

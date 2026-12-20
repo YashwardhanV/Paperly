@@ -27,10 +27,10 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - Keyboard actions pass except Pin, which moves to U6. Copy as Markdown arrived in U3 (selection or whole note); the row menu entry waits for U6.
   - Tick U2 after Pin and a high-contrast check of focus rectangles.
   - Deferred to U4–U6: the Today, Ribbons, Review and Settings rows, and drag to reorder or move.
-- [ ] **U3 Editor chrome and easier writing**, in the same tree as U1 and U2.
+- [x] **U3 Editor chrome and easier writing**, committed with U1 and U2 on `ui/u1-titlebar-palette`. Done 20 December 2026.
   - Built: the format toolbar, paper styles, format as you type, the slash menu, the selection bubble, code block chips, margin chips, quiet saving and hiding the toolbar while typing. Evidence is in [progress](PROGRESS.md#ui-u3).
   - The undo, code-block, focus and typing-budget gates pass, checked by `ui_shortcuts` and `tests/ui_editor.py`.
-  - Tick U3 after the desktop checks: real Hindi Phonetic composition, Narrator speaking the toolbar, slash menu and bubble, high contrast, and 150 % and 200 % scaling.
+  - The desktop checks were done by hand on the interactive desktop: Hindi Phonetic composition, Narrator on the toolbar, slash menu and bubble, high contrast, and 150 % and 200 % scaling.
   - Deferred to U6: Checklist in the slash menu and as `[ ] `, Link in the bubble and Link to note in the slash menu.
 - [ ] U4 Sheets instead of dialogs, and Settings. Includes `Sheet`.
 - [ ] U5 Study and spaced review.

@@ -21,7 +21,7 @@
 ### U3 exit gate
 
 - **One-step undo.** `ui_shortcuts` converts all six block prefixes, the three inline marks, the code fence and the slash cuts. One undo restores the typed characters and redo reapplies, with neighbouring spans and annotations moving and returning. The [journey](out/ui-u3-gcc-release/evidence/ui-editor/ui-editor-journey-benchmark.json) repeats this in the window and checks the saved blocks and spans.
-- **Composition.** The journey sends the composition messages with `# ` and `/`: nothing converts, no slash menu opens, and a save during composition writes nothing new. Real Hindi Phonetic input is still to do.
+- **Composition.** The journey sends the composition messages with `# ` and `/`: nothing converts, no slash menu opens, and a save during composition writes nothing new. Typing with the real Hindi Phonetic keyboard was then checked by hand.
 - **Code, focus and Esc.** Nothing converts in a code block, and neither the slash menu nor the bubble opens there. Focus stays in the editor with the slash menu and the bubble open, including a click on a bubble button. Esc closes both, and Esc on the slash menu leaves a literal `/`. Moving the caret away closes the slash menu; typing closes the bubble.
 - **Typing budget.** In Release on a 64 KiB note, typing dispatch p95 was 2.05 ms with the toolbar shown and 1.35 ms with it hidden. From input to the editor's paint, p95 was 5.99 ms and 4.33 ms. The budget is 32 ms ([samples](out/ui-u3-gcc-release/evidence/ui-editor/benchmark/typing.csv)). The private desktop cannot time presentation, as with `tests/capture.py`.
 - **History limits.** After 201 shortcuts with typing between them, undo holds exactly 100 groups and stays under 4 MiB. A shortcut after a 3 MiB paste still undoes in one step. `surface_test` and `migration_test` pass unchanged.
@@ -45,9 +45,9 @@
 - **Shared fix:** `Surface::project` now formats each style run's last paragraph mark. Classic suites passed again with it.
 - **Tests:** chrome=new journeys wait for “Saved” instead of “Saved to Inbox”. `ui_commands` ranks “Paper: Night” before the Dark theme's keyword for “night”.
 
-### Not yet checked
+### Desktop checks
 
-These need the interactive desktop:
+Done by hand on the interactive desktop on 20 December 2026, which closes U3. No automated evidence files were recorded for them:
 
 - Typing with the Hindi Phonetic keyboard.
 - Narrator speaking the toolbar, the slash menu and the bubble.

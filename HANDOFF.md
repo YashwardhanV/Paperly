@@ -2,7 +2,7 @@
 
 ## UI rebuild / U0–U3 / 20 December 2026
 
-The new interface is being built in phases U0–U7 from the [plan](docs/UI-REBUILD.md). U0 is on `ui/u0-foundations`; U1, U2 and U3 are committed together on `ui/u1-titlebar-palette`. Status and open desktop checks are in [TODO](TODO.md#ui-rebuild--plan), and evidence in [progress](PROGRESS.md#ui-u3).
+U3 is done; U4 (sheets instead of dialogs, and Settings) is next. The new interface is being built in phases U0–U7 from the [plan](docs/UI-REBUILD.md). U0 is on `ui/u0-foundations`; U1, U2 and U3 are committed together on `ui/u1-titlebar-palette`. Status and open desktop checks are in [TODO](TODO.md#ui-rebuild--plan), and evidence in [progress](PROGRESS.md#ui-u3).
 
 **Turning it on.** Classic stays the default. Add `[Editor] chrome=new` to `writing.ini` in the profile directory (for a test profile, `%LOCALAPPDATA%\Paperly\test-profiles\<name>\writing.ini`). `chrome=classic` brings back the Phase 8 interface; U7 removes the flag. The packaged [guide](packaging/README.md) still describes classic only.
 

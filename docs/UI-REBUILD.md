@@ -204,16 +204,16 @@ U3 makes writing need fewer clicks: formatting happens as you type, and the tool
 
 - [x] One Ctrl+Z after any autoformat restores the literal characters; redo reapplies it.
   - `ui_shortcuts` checks every block and inline shortcut, the code fence and the slash cuts in the model; `tests/ui_editor.py` repeats them in the window.
-- [ ] Hindi Phonetic composition never triggers autoformat or the slash menu; provisional text stays out of autosave.
+- [x] Hindi Phonetic composition never triggers autoformat or the slash menu; provisional text stays out of autosave.
   - The journey sends the composition messages: no conversion, no slash menu, and a save during composition writes nothing new.
-  - Typing with the real Hindi Phonetic keyboard is still to do.
+  - Typing with the real Hindi Phonetic keyboard was checked by hand on the desktop.
 - [x] The slash menu and bubble never open inside code blocks, never steal focus, and close on Esc and on typing elsewhere.
 - [x] Key-to-present p95 ≤ 32 ms with the toolbar visible and with it hidden.
   - Measured by `tests/ui_editor.py benchmark` as dispatch and as input to the editor's paint; the private desktop cannot time presentation, as with `tests/capture.py`.
 - [x] Undo groups and history limits (100 groups, 4 MiB) behave as before.
   - `ui_shortcuts` holds exactly 100 groups after 201 shortcuts; `surface_test` and `migration_test` pass unchanged.
 
-**Status (20 December 2026).** U3 was built in the same tree as U1 and U2, with evidence in [progress](../PROGRESS.md#ui-u3). Deviations:
+**Status (20 December 2026).** U3 is done. It was built in the same tree as U1 and U2 and committed with them; the desktop checks (Hindi Phonetic, Narrator, high contrast, 150 % and 200 % scaling) were done by hand. Evidence is in [progress](../PROGRESS.md#ui-u3). Deviations:
 
 - Paper presets fit the existing token: Study is Segoe Print, ruled, with print titles and a 96 DIP margin; Night is ruled Segoe UI on the dark theme, and leaving Night returns to Follow system.
 - The language after ```` ``` ```` is not stored; the code chip's label is detected from the code, or reads “Code”.

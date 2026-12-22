@@ -330,7 +330,7 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [ ] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`; the other eight features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste` and Copy for AI on `ui/u6-copy-for-ai`; the other seven features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
 - The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. The gate stays open until checklists and links round-trip too.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
@@ -338,6 +338,9 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - Numbered lines keep their number as text, because there is no numbered list role. Tables, links, rules and `` `inline code` `` keep their characters. Headings 4–6 become Heading 3.
 - Text whose only structure is `# ` lines and that looks like code stays plain, so a commented script is not turned into headings.
 - Format as you type also switches smart paste. Pastes over about 512,000 characters stay plain, so the undo history can hold them.
+- The title goes in as `#` only with Copy for AI. Copy as Markdown leaves a typed title out, so its round trip stays exact.
+- Copy for AI names Inbox like any notebook. For a selection its line also names the note.
+- A row copies the last saved version of its note, without opening it.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

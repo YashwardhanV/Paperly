@@ -232,6 +232,12 @@ void settingsAndInfo(const fs::path& path) {
     note = store.save(note,"f2");
     store.checkpoint(note.id);
     const auto facts = noteFacts(path,note.id);
+    const auto copy = readNote(path,note.id);
+    check(copy && copy->body == note.body && copy->blocks == note.blocks && copy->revision == note.revision,"a note read without the writer");
+    check(!readNote(path,0) && !readNote(path,note.id+1000),"no such note");
+    store.trash(note.id,true);
+    check(!readNote(path,note.id),"a note in Trash is not read");
+    store.trash(note.id,false);
     check(facts.versions >= 1 && !facts.created.empty() && facts.created <= facts.edited,"note facts");
 }
 

@@ -1,6 +1,7 @@
 #include "store.h"
 #include "document_store.h"
 #include "library_file.h"
+#include "note_store.h"
 #include "sqlite.h"
 
 #include <algorithm>
@@ -338,6 +339,18 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
     }
     transaction.commit();
     return id;
+}
+
+std::optional<Note> readNote(const std::filesystem::path& directory, NoteId note) {
+    if (note <= 0) return {};
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    // One snapshot: a save between two of the queries cannot mix two versions.
+    sql::execute(reader.get(),"BEGIN");
+    Note result;
+    if (!loadNote(reader.get(),note,result)) return {};
+    return result;
 }
 
 NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note) {

@@ -3,12 +3,14 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 22 December 2026
 
-**Smart paste, the first of nine features, is built on `ui/u6-smart-paste`. In `chrome=new`, Ctrl+V turns Markdown into formatting. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other eight features.**
+**Two of nine features are built: smart paste on `ui/u6-smart-paste` and Copy for AI on `ui/u6-copy-for-ai`, both in `chrome=new`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other seven features.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
 - **Store:** `markdown` holds both directions, and `EditorDocument::reformat` is the formatting's own undo step. The schema is unchanged.
 - **Copy as Markdown** now escapes characters that would read as formatting, so a copied note pastes back the same.
+- **Copy for AI:** the note as Markdown under its title as `#`, with a line that names the notebook and source. A selection gets one line naming its note instead. It is in the palette, the selection bubble and the note row menu, which also gained Copy as Markdown.
+- **From a row,** both copy the last saved version. The note is not opened and nothing is written. Revision mode refuses both, so covered answers stay covered.
 
 ### U6 exit gate
 
@@ -21,7 +23,10 @@
 - **Paste in Release:** one answer p95 7.9 ms over 20 pastes (dispatch only, not paint); 69,959 characters took 1.02 s.
 - **Budgets in Release:** palette search p95 30.2 ms, note switch p95 46.0 ms, typing to paint p95 7.1 ms. Quick Note first paint had a median of 67.2 ms against 58.2 ms in classic.
 - **Against U5, run in turn:** palette search, note switch and capture paste were level. Capture paste had a p95 of 86.9 ms in the verification run, but 62.6 and 60.3 ms when repeated, against 61.2 and 61.8 for U5.
+- **Spikes in that run.** Palette search had a p95 of 81.4 ms with one search at 1,655 ms, typing had one paint at 281 ms, and Quick Note's slowest start took 175 ms. The palette and Quick Note benchmarks were [repeated](out/ui-u6-evidence/copy-repeat) twice, in turn with the smart paste build: palette p95 was 32.5 and 33.8 ms against 32.6 and 35.0, and Quick Note medians were level. Single slow starts of 110 to 159 ms came up in both builds. The typing spike was not repeated.
 - **Against Phase 8 ([paired run](out/ui-u6-evidence/paired/comparison.json), classic chrome, 30 samples each):** medians within 2.4 ms. The p95 was hotkey 9.5 against 11.3, note switch 26.5 against 20.4 and broad search 28.8 against 20.5; all are within budget. The normal-start p95 of 1,701 ms is the one-time v6 upgrade, as in U5.
+
+- **Copy for AI ([Debug log](out/ui-u6-copy-gcc-debug/evidence/results.log), [Release log](out/ui-u6-copy-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-copy` passed in both. [`tests/ui_copy.py`](tests/ui_copy.py) covers a row, unsaved text, a selection, the bubble, an empty note and revision. In Release: note switch p95 50.1 ms, typing to paint p95 7.6 ms, 100 capture cycles at p95 paste 59.8 ms.
 
 ### Runs that did not count
 
@@ -31,6 +36,7 @@
 ### Not yet checked
 
 - An answer copied from Claude or ChatGPT. The tests use text written in that form.
+- Copy for AI pasted into Claude or ChatGPT, the row menu opened by hand, and the bubble in dark.
 - How the toast looks in light, dark and high contrast, and Narrator reading it.
 - 150 % and 200 % scaling.
 

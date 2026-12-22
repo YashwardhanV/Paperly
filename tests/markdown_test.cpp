@@ -234,6 +234,45 @@ void checkPlaces() {
     std::printf("Places: blocks keep apart from the text around them; questions, identities and undo hold\n");
 }
 
+void checkForAi() {
+    EditorDocument doc;
+    const auto copy = [&](const NoteOrigin& origin, std::optional<TextRange> range = {}) {
+        return markdownForAi(doc, range.value_or(TextRange{0, static_cast<int>(doc.text().size())}), origin);
+    };
+    const auto is = [](const std::u16string& value, std::u16string_view expected, const char* what) {
+        require(value == expected, std::string(what) + ": " + narrow(value));
+    };
+    // The first line is the title: it becomes the heading, once, and code stays byte for byte.
+    doc.reset(u"HashMap\n\nFast *lookups\nint a_b = 2 * 3;\n\tx();", {}, {{0, 4, SpanKind::strong, {}}},
+              {{}, {}, {}, {Role::code}, {Role::code}});
+    const auto body = markdown(doc, {9, static_cast<int>(doc.text().size())});
+    require(body.find(u"int a_b = 2 * 3;\n\tx();\n```") != std::u16string::npos, "code kept");
+    is(copy({u"HashMap", false, u"Java", u"https://example.com/a_b_c?x=*1*"}),
+       u"# **Hash**Map\n\nNotebook: Java \u00B7 Source: https://example.com/a_b_c?x=*1*\n\n" + body, "title, context, text");
+    is(copy({u"HashMap", false, u"", u""}), u"# **Hash**Map\n\n" + body, "no notebook or source, no line");
+    // A typed title is added above the text, unless the text already starts with it.
+    is(copy({u"My *maps*", true, u"Inbox", u""}),
+       u"# My \\*maps\\*\n\nNotebook: Inbox\n\n" + markdown(doc, {0, static_cast<int>(doc.text().size())}), "typed title");
+    doc.reset(u"\nMaps\ntext", {}, {}, {{}, {Role::heading2}, {}});
+    is(copy({u"Maps", true, u"Inbox", u""}), u"# Maps\n\nNotebook: Inbox\n\ntext", "heading 2 as the title");
+    // A selection names its note in the added line and keeps every line it holds.
+    is(copy({u"Maps", false, u"Java", u"p. 4\r\nline 2"}, TextRange{6, 10}),
+       u"From: Maps \u00B7 Notebook: Java \u00B7 Source: p. 4 line 2\n\ntext", "selection");
+    // A list, a quote or code that comes first is text, not a title.
+    doc.reset(u"milk\neggs", {}, {}, {{Role::list}, {Role::list}});
+    is(copy({u"milk", false, u"Home", u""}), u"Notebook: Home\n\n- milk\n- eggs", "a list has no title line");
+    // Only a title, a shortened title, and nothing at all.
+    doc.reset(u"Just this\n\n");
+    is(copy({u"Just this", false, u"Inbox", u""}), u"# Just this\n\nNotebook: Inbox", "only a title");
+    doc.reset(u"A long first line");
+    is(copy({u"A long\u2026", false, u"Inbox", u""}), u"Notebook: Inbox\n\nA long first line", "a shortened title is not a heading");
+    doc.reset(u" \n\n");
+    is(copy({u"Untitled", false, u"Inbox", u"x"}), u"", "a blank note");
+    doc.reset();
+    is(copy({u"Untitled", true, u"Inbox", u"x"}), u"", "an empty note");
+    std::printf("Copy for AI: title, notebook, source, selection and blank notes\n");
+}
+
 void checkLarge() {
     // Hostile lines must not take quadratic time, and a long answer converts quickly.
     std::u16string text;
@@ -257,6 +296,7 @@ int main() {
     checkAnswer();
     checkStructure();
     checkPlaces();
+    checkForAi();
     checkRandom();
     checkLarge();
     std::printf(failures ? "%d Markdown checks failed\n" : "Markdown checks passed\n", failures);

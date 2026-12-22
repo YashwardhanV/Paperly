@@ -40,7 +40,7 @@ constexpr UINT copyCodeCommand = 312, dateCommand = 313, toolbarOverflow = 314;
 // chrome=new U4: the Settings page and Note info.
 constexpr UINT settingsCommand = 315, noteInfoCommand = 316, exportShowCommand = 317, reviewCommand = 318;
 // chrome=new U6.
-constexpr UINT pastePlain = 319;
+constexpr UINT pastePlain = 319, copyForAi = 320;
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {
@@ -54,7 +54,8 @@ enum PanelCommand : UINT {
 // palette does not list them.
 enum RowCommand : UINT {
     rowOpen = 440, rowRename, rowMove, rowTrash, rowRestore, rowPurge, rowUp, rowDown, rowNewNote,
-    rowNewBook, rowBookMenu, rowCopyTitle, undoTrash, listDrawer
+    rowNewBook, rowBookMenu, rowCopyTitle, undoTrash, listDrawer,
+    rowCopyMarkdown, rowCopyForAi
 };
 
 enum class Menu : unsigned char { none, bar, file, hotkey, edit, library, organize, study, view, motion, format, ink };

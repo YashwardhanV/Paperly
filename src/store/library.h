@@ -73,6 +73,9 @@ struct NoteFacts {
     int versions{};
 };
 NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note);
+// One note as last saved, read without the writer (U6: copying a note from its row). Nothing
+// when it is gone or in Trash.
+std::optional<Note> readNote(const std::filesystem::path& directory, NoteId note);
 
 using Progress = std::function<void(int scanned, int found)>;
 Page browse(const std::filesystem::path& directory, const LibraryQuery& query,

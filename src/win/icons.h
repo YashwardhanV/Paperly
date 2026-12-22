@@ -13,9 +13,9 @@ enum class Icon : unsigned char {
     plus, search, inbox, clock, ribbon, question, trash, settings, sort, more,
     bold, italic, highlight, list, checklist, quote, code, link, exportFile, pin,
     calendar, undo, redo, check, close, chevronLeft, chevronRight, chevronUp, chevronDown, notebook,
-    note, sidebar, history, copy, filter, info, sun, moon, keyboard, menu,
+    note, sidebar, history, copy, filter, info, sun, moon, keyboard, menu, chat,
 };
-constexpr std::size_t iconCount = 40;
+constexpr std::size_t iconCount = 41;
 
 struct IconData {
     const char* name;
@@ -81,6 +81,8 @@ constexpr std::array<IconData, iconCount> icons{{
     {"keyboard", "M3.5 7 C3.5 5.9 4.4 5 5.5 5 L18.5 5 C19.6 5 20.5 5.9 20.5 7 L20.5 17 C20.5 18.1 19.6 19 18.5 19 "
                  "L5.5 19 C4.4 19 3.5 18.1 3.5 17 Z D7 9.5 0.9 D10.3 9.5 0.9 D13.7 9.5 0.9 D17 9.5 0.9 M8 15 L16 15"},
     {"menu", "M4 6.5 L20 6.5 M4 12 L20 12 M4 17.5 L20 17.5"},
+    {"chat", "M5 4.5 L19 4.5 C20.1 4.5 21 5.4 21 6.5 L21 14.5 C21 15.6 20.1 16.5 19 16.5 L12 16.5 L7.5 20.5 L7.5 16.5 "
+             "L5 16.5 C3.9 16.5 3 15.6 3 14.5 L3 6.5 C3 5.4 3.9 4.5 5 4.5 Z M7.5 8.8 L16.5 8.8 M7.5 12.2 L13.5 12.2"},
 }};
 
 constexpr const IconData& iconData(Icon icon) { return icons[static_cast<std::size_t>(icon)]; }

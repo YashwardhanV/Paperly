@@ -460,6 +460,72 @@ std::u16string markdown(const EditorDocument& doc, TextRange range) {
     return out;
 }
 
+std::u16string markdownForAi(const EditorDocument& doc, TextRange range, const NoteOrigin& origin) {
+    const auto& all = doc.text();
+    const int size = static_cast<int>(all.size());
+    range.start = std::clamp(range.start, 0, size);
+    range.end = std::clamp(range.end, range.start, size);
+    const auto blank = [](char16_t c) { return c == u' ' || c == u'\t' || c == u'\n' || c == 0xA0; };
+    const auto oneLine = [&](std::u16string_view value) {
+        std::u16string out;
+        for (const auto c : value) {
+            if (c < u' ' || blank(c)) {
+                if (!out.empty() && out.back() != u' ') out += u' ';
+            } else {
+                out += c;
+            }
+        }
+        while (!out.empty() && out.back() == u' ') out.pop_back();
+        return out;
+    };
+    const auto escaped = [](const std::u16string& value) {
+        EditorDocument line;
+        line.reset(value);
+        return markdown(line, {0, static_cast<int>(value.size())});
+    };
+    const auto selected = std::u16string_view(all).substr(range.start, range.end - range.start);
+    if (std::ranges::all_of(selected, blank)) return {};
+
+    const bool whole = range.start == 0 && range.end == size;
+    const auto title = oneLine(origin.title);
+    std::u16string heading, context;
+    const auto add = [&](std::u16string_view part) {
+        if (!context.empty()) context += u" \u00B7 ";
+        context += part;
+    };
+    if (whole) {
+        // The first line with text is often the title already. It keeps its marks as the heading.
+        auto first = doc.blockAt(static_cast<int>(std::ranges::find_if_not(all, blank) - all.begin()));
+        const int from = doc.start(first);
+        const int to = first + 1 < doc.styles().size() ? doc.start(first + 1) - 1 : size;
+        const auto role = doc.styles()[first].role;
+        const bool plain = role == Role::paragraph || role == Role::title || role == Role::heading2 || role == Role::heading3;
+        if (plain && !title.empty() && oneLine(std::u16string_view(all).substr(from, to - from)) == title) {
+            heading = markdown(doc, {from, to});
+            if (role != Role::paragraph) heading.erase(0, heading.find(u' ') + 1);
+            // The blank lines that followed the title are replaced by the ones around the context.
+            const auto rest = std::find_if(all.begin() + to, all.end(), [&](char16_t c) { return !blank(c); });
+            range.start = rest == all.end() ? size : doc.start(doc.blockAt(static_cast<int>(rest - all.begin())));
+        } else if (origin.ownTitle && !title.empty()) {
+            heading = escaped(title);
+        }
+        if (!heading.empty()) heading.insert(0, u"# ");
+    } else if (!title.empty()) {
+        add(u"From: " + escaped(title));
+    }
+    if (const auto notebook = oneLine(origin.notebook); !notebook.empty()) add(u"Notebook: " + escaped(notebook));
+    // As typed: an escaped address would no longer work.
+    if (const auto source = oneLine(origin.source); !source.empty()) add(u"Source: " + source);
+
+    std::u16string out;
+    for (const auto& part : {heading, context, markdown(doc, range)}) {
+        if (part.empty()) continue;
+        if (!out.empty()) out += u"\n\n";
+        out += part;
+    }
+    return out;
+}
+
 bool markdownStructure(std::u16string_view text) {
     std::optional<Fence> fence;
     bool fenced{};

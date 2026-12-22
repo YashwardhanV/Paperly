@@ -15,6 +15,18 @@ namespace paperly {
 // paragraphs, roles, list depth and marks. Alignment, and marks inside code, are left out.
 std::u16string markdown(const EditorDocument& doc, TextRange range);
 
+// Where a note comes from, for markdownForAi. Empty fields are left out.
+struct NoteOrigin {
+    std::u16string title;     // The title shown for the note, its own or taken from the first line.
+    bool ownTitle{};          // The title was typed, so it need not be in the text.
+    std::u16string notebook, source;
+};
+
+// Copy for AI: markdown() with one line above it that names the notebook and the source. A whole
+// note starts with its title as a level 1 heading, taken out of the text when the first line is
+// the title. Part of a note names the note in the added line instead. Empty when range is blank.
+std::u16string markdownForAi(const EditorDocument& doc, TextRange range, const NoteOrigin& origin);
+
 // True when text from elsewhere is worth formatting: a closed code fence, or two or more
 // lines that start a heading, a list item, a quote or a numbered item.
 bool markdownStructure(std::u16string_view text);

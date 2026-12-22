@@ -176,6 +176,10 @@ constexpr CommandInfo table[] = {
      {}, modern, nullptr},
     {reviewCommand, Menu::none, L"Review", L"Review due questions", L"spaced study quiz cards remember", {}, modern, nullptr},
     // chrome=new U6.
+    {copyForAi, Menu::none, L"Copy for &AI", L"Copy for AI", L"md markdown clipboard chat claude chatgpt notebook source",
+     {}, modern, nullptr},
+    {rowCopyMarkdown, Menu::none, L"Copy as Mar&kdown", L"Copy note as Markdown", L"", {}, row, nullptr},
+    {rowCopyForAi, Menu::none, L"Copy for &AI", L"Copy note for AI", L"", {}, row, nullptr},
     {pastePlain, Menu::none, L"Paste p&lain text", L"Paste plain text", L"clipboard raw markdown unformatted",
      {{FCONTROL | FSHIFT | FALT, 'V'}}, modern, nullptr},
     {exportShowCommand, Menu::none, L"Show in folder", L"Show the exported file", L"", {}, contextual | modern, nullptr},

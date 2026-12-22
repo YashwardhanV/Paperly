@@ -22,6 +22,7 @@ constexpr ToolItem bubbleItems[]{
     {question, Icon::question, L"Ask a question"},
     {},
     {copyMarkdown, Icon::copy, L"Copy as Markdown"},
+    {copyForAi, Icon::chat, L"Copy for AI"},
 };
 }
 

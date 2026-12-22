@@ -1476,6 +1476,8 @@ private:
         case rowUp:
         case rowDown:
         case rowCopyTitle:
+        case rowCopyMarkdown:
+        case rowCopyForAi:
             rowCommand(id);
             return true;
         case undoTrash: undoTrashCommand(); return true;
@@ -1506,7 +1508,8 @@ private:
             return true;
         }
         case bubbleCommand: showBubble(true); return true;
-        case copyMarkdown: copyAsMarkdown(); return true;
+        case copyMarkdown: copyAsMarkdown(false); return true;
+        case copyForAi: copyAsMarkdown(true); return true;
         case pastePlain: paste(PasteAs::plain); return true;
         case copyCodeCommand: copyCodeAtCaret(); return true;
         case dateCommand: insertDate(); return true;
@@ -1810,6 +1813,10 @@ private:
             return;
         case rowCopyTitle:
             if (writeClipboard(window_, name)) status(L"Title copied");
+            return;
+        case rowCopyMarkdown:
+        case rowCopyForAi:
+            if (!trash) copyRow(hit->note, id == rowCopyForAi);
             return;
         case rowTrash:
             if (trash) return;
@@ -2189,7 +2196,8 @@ private:
         case revisionMode:
         case panelClose: endRevision(); return true;
         case undoCommand: case redoCommand: case cutCommand: case copyCommand: case pasteCommand: case pasteCode:
-        case pastePlain: case ribbon: case question: case dateCommand: case copyMarkdown: case copyCodeCommand:
+        case pastePlain: case ribbon: case question: case dateCommand: case copyMarkdown: case copyForAi:
+        case copyCodeCommand:
             status(L"End revision to work on the page.");
             return true;
         case saveCommand: case retryCommand: case copyFileCommand: case exitCommand: case zoomIn: case zoomOut: case zoomReset:
@@ -4254,7 +4262,7 @@ private:
     void ensureBubble() {
         if (bubble_.created()) return;
         bubble_.create(window_, theme_, chromeFonts_, Bubble::Host{[this](UINT id) {
-            if (id == ribbon || id == question || id == copyMarkdown) bubble_.hide();
+            if (id == ribbon || id == question || id == copyMarkdown || id == copyForAi) bubble_.hide();
             command(id);
             if (bubble_.visible()) {
                 bubble_.state(formatState_);
@@ -4813,16 +4821,58 @@ private:
         copyCode(first, last);
     }
 
-    void copyAsMarkdown() {
+    // The selection, or the whole note when nothing is selected.
+    void copyAsMarkdown(bool forAi) {
         auto range = selection();
         if (range.start == range.end) range = {0, static_cast<int>(document_.text().size())};
-        const auto text = markdown(document_, range);
+        copyMarkdownOf(document_, range, forAi, manualTitle_, note_.notebook, source_);
+    }
+
+    // The open note is copied as it is on the page, any other as last saved. Neither opens it.
+    void copyRow(NoteId id, bool forAi) {
+        if (id == note_.id) {
+            copyMarkdownOf(document_, {0, static_cast<int>(document_.text().size())}, forAi, manualTitle_, note_.notebook, source_);
+            return;
+        }
+        std::optional<Note> note;
+        try {
+            note = readNote(preferences_.parent_path(), id);
+        } catch (const StoreError&) {
+            status(L"Could not read the note. Try copying again.");
+            return;
+        }
+        if (!note) {
+            status(L"This note is no longer available.");
+            return;
+        }
+        EditorDocument document;
+        document.reset(codeUnits(fromUtf8(note->body)), note->blocks, note->spans, note->styles, note->annotations);
+        copyMarkdownOf(document, {0, static_cast<int>(document.text().size())}, forAi, note->manualTitle, note->notebook,
+                       note->source);
+    }
+
+    void copyMarkdownOf(const EditorDocument& document, TextRange range, bool forAi, const std::string& ownTitle,
+                        NoteId notebook, const std::string& source) {
+        std::u16string text;
+        if (forAi) {
+            const auto& all = document.text();
+            NoteOrigin origin;
+            origin.ownTitle = !ownTitle.empty();
+            origin.title = codeUnits(fromUtf8(origin.ownTitle ? ownTitle : deriveTitle(std::wstring(all.begin(), all.end()))));
+            const auto* book = panels_.book(notebook);
+            if (notebook == 1) origin.notebook = u"Inbox";
+            else if (book) origin.notebook = codeUnits(fromUtf8(book->title));
+            origin.source = codeUnits(fromUtf8(source));
+            text = markdownForAi(document, range, origin);
+        } else {
+            text = markdown(document, range);
+        }
         if (text.empty()) {
             status(L"Nothing to copy.");
             return;
         }
         const bool copied = writeClipboard(window_, std::wstring(text.begin(), text.end()), ClipboardSource::markdown);
-        status(copied ? L"Copied as Markdown" : L"Clipboard is busy. Try copying again.");
+        status(!copied ? L"Clipboard is busy. Try copying again." : forAi ? L"Copied for AI" : L"Copied as Markdown");
     }
 
     static std::wstring todayText() {

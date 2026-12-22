@@ -661,6 +661,8 @@ void LibraryView::noteMenu(POINT at) {
         AppendMenuW(menu, MF_STRING, rowRename, L"Re&name…\tF2");
         AppendMenuW(menu, MF_STRING, rowMove, L"&Move to…");
         AppendMenuW(menu, MF_STRING, rowCopyTitle, L"&Copy title");
+        AppendMenuW(menu, MF_STRING, rowCopyMarkdown, L"Copy as Mar&kdown");
+        AppendMenuW(menu, MF_STRING, rowCopyForAi, L"Copy for &AI");
         if (ordered()) {
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(menu, MF_STRING, rowUp, L"Move &up\tCtrl+Shift+Up");

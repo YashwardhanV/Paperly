@@ -11,8 +11,8 @@
 
 namespace paperly {
 namespace {
-constexpr wchar_t menuClass[] = L"Paperly.LinkMenu", stripClass[] = L"Paperly.Backlinks";
-constexpr int rowHeight = 34, menuWidth = 340, padding = 4;
+constexpr wchar_t stripClass[] = L"Paperly.Backlinks";
+constexpr int rowHeight = 34, padding = 4;
 constexpr DWORD cornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE, Windows 11.
 constexpr UINT restId = 100;
 
@@ -48,20 +48,20 @@ LinkMenu::~LinkMenu() {
 
 int LinkMenu::d(int value) const { return scaled(value, fonts_ && fonts_->dpi ? fonts_->dpi : GetDpiForWindow(owner_)); }
 
-void LinkMenu::create(HWND owner, const Theme& theme, ChromeFonts& fonts, std::function<void()> choose) {
+void LinkMenu::create(HWND owner, const Theme& theme, ChromeFonts& fonts, std::function<void()> choose, const Kind& kind) {
     owner_ = owner;
+    kind_ = kind;
     theme_ = &theme;
     fonts_ = &fonts;
     choose_ = std::move(choose);
-    static const bool registered = (registerClass(menuClass, proc, CS_DROPSHADOW), true);
-    (void)registered;
-    window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, menuClass, L"Link to note", WS_POPUP,
+    registerClass(kind_.className, proc, CS_DROPSHADOW);  // Once per kind.
+    window_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, kind_.className, kind_.name, WS_POPUP,
                               0, 0, 0, 0, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!window_) throw std::runtime_error("Could not create the link menu");
     SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     const DWORD round = 3;  // DWMWCP_ROUNDSMALL
     DwmSetWindowAttribute(window_, cornerPreference, &round, sizeof(round));
-    describeControl(window_, L"Link to note", ROLE_SYSTEM_LIST, 0);
+    describeControl(window_, kind_.name, ROLE_SYSTEM_LIST, 0);
 }
 
 void LinkMenu::restyle() {
@@ -72,8 +72,16 @@ void LinkMenu::restyle() {
 }
 
 void LinkMenu::resize() {
-    const int width = d(menuWidth);
+    int width = d(kind_.width);
     const int height = static_cast<int>(std::max<std::size_t>(rows_.size(), 1)) * d(rowHeight) + 2 * d(padding);
+    if (centred_) {
+        RECT owner{};
+        GetWindowRect(owner_, &owner);
+        width = std::min<int>(width, owner.right - owner.left - d(32));
+        SetWindowPos(window_, HWND_TOP, (owner.left + owner.right - width) / 2,
+                     std::max<int>(owner.top, (owner.top + owner.bottom - height) / 2), width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        return;
+    }
     int x = top_.x - d(10), y = bottom_ + d(4);
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
@@ -95,7 +103,19 @@ void LinkMenu::open(POINT top, int bottom) {
     selected_ = 0;
     loaded_ = false;
     visible_ = true;
-    SetWindowTextW(window_, L"Link to note");
+    SetWindowTextW(window_, kind_.name);
+}
+
+void LinkMenu::openCentred(std::vector<Hit> hits, std::size_t selected) {
+    if (!window_ || hits.empty()) return;
+    if (hits.size() > linkRows) hits.resize(linkRows);
+    rows_ = std::move(hits);
+    selected_ = std::min(selected, rows_.size() - 1);
+    visible_ = loaded_ = centred_ = true;
+    SetWindowTextW(window_, kind_.name);
+    resize();
+    InvalidateRect(window_, nullptr, FALSE);
+    announceRow();
 }
 
 void LinkMenu::rows(std::vector<Hit> hits) {

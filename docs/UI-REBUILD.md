@@ -330,7 +330,7 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [x] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, and Sort Inbox on `ui/u6-sort-inbox`; the other three features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, and Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`; the other two features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
 - The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. Links come back as links only in the library they were copied from.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
@@ -362,6 +362,10 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - The suggestion looks at the note's first 300 distinct words. It leaves out common English words and any word found in 200 or more paragraphs, and counts only notes already in a notebook. With nothing alike, nothing is suggested.
 - After skips the page ends on “That was the last note”, with the number left and a button to go through them again. “Inbox is empty” is said only when it is.
 - The card shows the note as plain text, up to about 20,000 characters. The board's “from Ctrl Alt N” is left out, because the library does not record how a note was made.
+- Ctrl+Tab puts the open note first and chooses the one before it. While the session has fewer than 8 notes, the ones used last in the library fill the list. Ctrl+Shift+Tab goes the other way. Letting go of Ctrl opens the chosen note.
+- “Switch note” in the command list opens the same list without Ctrl held, for the arrows, Enter, Esc or a click.
+- Windows keeps Ctrl+Esc for Start, so with Ctrl held Esc opens Start, which also closes the list.
+- Back and forward work as in a browser: opening another note drops what was ahead. They pass over notes in Trash. A new note counts once it is saved. All of it is forgotten when Paperly closes.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

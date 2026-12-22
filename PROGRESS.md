@@ -3,7 +3,7 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 22 December 2026
 
-**Six of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, and Sort Inbox on `ui/u6-sort-inbox`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other three features.**
+**Seven of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, and Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other two features.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -23,6 +23,8 @@
 - **Ribbons:** a sidebar row that lists the notes with a ribbon, newest first.
 - **Sort Inbox:** one Inbox note at a time, with “2 of 4” and what is next. 1–9 file it, P pins, Del trashes, → skips, N makes a notebook, and Ctrl+Z takes back the last step. The open note is saved first.
 - **Suggested notebook:** the one with the most matches for the note's five rarest words, found on the reader thread. No schema change.
+- **Ctrl+Tab:** the last 8 notes while Ctrl is held, the open one first. One press swaps between two notes. What you typed is saved first.
+- **Back and forward:** Alt+← and Alt+→ through the notes opened in this session, with the caret where it was. Notes in Trash are passed over.
 
 ### U6 exit gate
 
@@ -54,6 +56,10 @@
 - **On 10,000 notes** (Release, one run, 29 steps, made-up words): the suggestion arrives in 42 ms, 51 at most, off the UI thread. After a note is filed, the next one shows in 19 ms, 22 at most.
 - **A fault found by its test and fixed:** trashing the note that was open behind Sort Inbox gave the keyboard to the hidden page.
 
+- **Ctrl+Tab, back and forward ([Debug log](out/ui-u6-trail-gcc-debug/evidence/results.log), [Release log](out/ui-u6-trail-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-trail` passed in both, first time. [`tests/ui_trail.py`](tests/ui_trail.py) covers swapping, going further, Shift, Esc, a click, the command list, the caret, quick steps, a new note, a restart, Trash, open pages, a busy library, Quick Note, classic and screenshots in light and dark. `commands_test` covers the trail itself, and `library_test` the titles it reads. In Release: palette search p95 32.8 ms, note switch p95 47.8 ms, typing to paint p95 6.0 ms, 100 capture cycles at p95 paste 55.3 ms.
+- **The list on 10,000 notes** (Release, 30 openings) takes 2.8 ms, p95 6.0 ms. One opening took 99 ms, and one in Debug 119 ms. Neither came back in 60 more, all under 5 ms; the cause was not found.
+- **A fault found by its test and fixed:** Alt+← from a new, unsaved note saved the note but lost the way forward to it.
+
 ### Runs that did not count
 
 - The first Release run for Sort Inbox stopped in `ui_sort.py`. The test typed before the notebook list's filter had the focus, so Enter took the first notebook. The test now waits for the filter; it passed 3 of 3 on each build, and the full Release run was repeated.
@@ -72,6 +78,7 @@
 - Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
 - Narrator on a pinned row, Today and Ribbons, and those rows in high contrast on a real desktop.
 - The notebook menu in Settings by mouse, and AltGr+P on a keyboard where it types a letter. The code for it has no test, because that needs another keyboard layout.
+- Ctrl+Tab on a real keyboard, Narrator reading its rows, and the list in high contrast on a real desktop.
 - Narrator going through Sort Inbox, that page in high contrast on a real desktop, and its cards and the Sort button by mouse.
 - Narrator on the `[[` list, a link and “Linked from”; links in high contrast on a real desktop and in EPUB readers.
 - How the toast looks in light, dark and high contrast, and Narrator reading it.

@@ -19,15 +19,27 @@ std::wstring shownTitle(const std::string& title);
 
 class LinkMenu {
 public:
+    // The same list serves the [[ search and Ctrl+Tab, as windows of their own class.
+    struct Kind {
+        const wchar_t* className;
+        const wchar_t* name;
+        int width;
+    };
+    static constexpr Kind search{L"Paperly.LinkMenu", L"Link to note", 340};
+    static constexpr Kind switcher{L"Paperly.NoteSwitcher", L"Switch note", 440};
+
     LinkMenu() = default;
     ~LinkMenu();
     LinkMenu(const LinkMenu&) = delete;
     LinkMenu& operator=(const LinkMenu&) = delete;
 
-    void create(HWND owner, const Theme& theme, ChromeFonts& fonts, std::function<void()> choose);
+    void create(HWND owner, const Theme& theme, ChromeFonts& fonts, std::function<void()> choose, const Kind& kind = search);
+    HWND handle() const { return window_; }
     bool created() const { return window_ != nullptr; }
     // Opens at the caret line, top and bottom being its edges on screen. It shows with the first rows.
     void open(POINT top, int bottom);
+    // Shows these notes in the middle of the owner, with one of them chosen.
+    void openCentred(std::vector<Hit> hits, std::size_t selected);
     // The notes for the text typed so far. An empty list shows "No matching notes".
     void rows(std::vector<Hit> hits);
     const std::vector<Hit>& rows() const { return rows_; }
@@ -56,7 +68,8 @@ private:
     POINT top_{};
     int bottom_{};
     std::size_t selected_{};
-    bool visible_{}, loaded_{};
+    bool visible_{}, loaded_{}, centred_{};
+    Kind kind_{search};
 };
 
 constexpr int backlinksHeight = 36;

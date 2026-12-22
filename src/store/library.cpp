@@ -505,6 +505,38 @@ bool notePinned(const std::filesystem::path& directory, NoteId note) {
     return query.next() && query.number(0);
 }
 
+std::vector<Hit> liveNotes(const std::filesystem::path& directory, const std::vector<NoteId>& ids, std::size_t limit,
+                           bool fill) {
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    sql::execute(reader.get(),"BEGIN");
+    std::vector<Hit> notes;
+    const auto add = [&](Statement& row) {
+        if (std::ranges::find(notes,row.number(0),&Hit::note) != notes.end()) return;
+        Hit hit;
+        hit.note = row.number(0);
+        hit.notebook = row.number(1);
+        hit.title = row.string(2);
+        hit.book = row.string(3);
+        notes.push_back(std::move(hit));
+    };
+    const std::string columns = "SELECT n.id,n.notebook_id,coalesce(n.manual_title,n.derived_title),k.title FROM notes n "
+                                "JOIN notebooks k ON k.id=n.notebook_id WHERE n.deleted_utc IS NULL ";
+    Statement one(reader.get(),(columns + "AND n.id=?").c_str());
+    for (const auto id : ids) {
+        if (notes.size() >= limit) break;
+        one.bind(1,id);
+        if (one.next()) add(one);
+        one.reset();
+    }
+    if (!fill || notes.size() >= limit) return notes;
+    Statement latest(reader.get(),(columns + "ORDER BY n.activity DESC,n.id DESC LIMIT ?").c_str());
+    latest.bind(1,static_cast<std::int64_t>(limit + notes.size()));
+    while (notes.size() < limit && latest.next()) add(latest);
+    return notes;
+}
+
 InboxQueue inboxQueue(const std::filesystem::path& directory) {
     const auto path = directory.u8string();
     auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);

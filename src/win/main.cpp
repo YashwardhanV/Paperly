@@ -30,6 +30,7 @@
 #include "preferences.h"
 #include "review_view.h"
 #include "sort_view.h"
+#include "trail.h"
 #include "schedule.h"
 #include "settings_view.h"
 #include "slips.h"
@@ -1021,6 +1022,7 @@ private:
         bubble_.restyle();
         slash_.restyle();
         linkMenu_.restyle();
+        switcher_.restyle();
         backlinks_.restyle(surface_.paper);
         chipCanvas_.release();
         for (const auto& chip : codeChips_) InvalidateRect(chip.button, nullptr, FALSE);
@@ -1411,6 +1413,7 @@ private:
             return true;
         }
         if (library_.ownsEdit(message.hwnd)) return library_.editKey(message);
+        if (switcherKey(message)) return true;
         if (settingsOpen_ && settings_.keyboard(message)) return true;
         if (reviewOpen_ && review_.keyboard(message)) return true;
         if (sortOpen_ && sort_.keyboard(message)) return true;
@@ -1562,6 +1565,9 @@ private:
             return true;
         case pinCommand: pinNote(); return true;
         case todayCommand: openToday(); return true;
+        case backCommand:
+        case forwardCommand: stepNote(id == backCommand); return true;
+        case switchCommand: openSwitcher(false); return true;
         case undoTrash: undoTrashCommand(); return true;
         case toolbarCommand:
             toolbarOn_ = !toolbarOn_;
@@ -2534,6 +2540,83 @@ private:
         if (focused && shownStyle(editor_)) SetFocus(editor_);
         if (!panels_.blocked) panels_.refresh();
         trace_.mark("ReviewClosed");
+    }
+
+    // ---- chrome=new U6: Ctrl+Tab, back and forward ------------------------------------------
+    std::vector<Hit> sessionNotes(const std::vector<NoteId>& ids, std::size_t limit, bool fill) {
+        try {
+            return liveNotes(preferences_.parent_path(), ids, limit, fill);
+        } catch (...) {
+            status(L"The library could not be read. Try again.");
+            return {};
+        }
+    }
+
+    // The nearest note in that direction that is not in Trash.
+    void stepNote(bool back) {
+        if (quick_) return;
+        if (!switching()) trail_.settle();
+        const auto ids = trail_.toward(back, note_.id);
+        const auto notes = ids.empty() ? std::vector<Hit>{} : sessionNotes(ids, 1, false);
+        if (notes.empty()) {
+            if (!switching()) status(back ? L"No earlier note in this session" : L"No later note in this session");
+            return;
+        }
+        trail_.step(back, notes.front().note);
+        openFromPalette(notes.front());
+    }
+
+    // held: Ctrl+Tab opened it, and letting go of Ctrl opens the chosen note.
+    void openSwitcher(bool held, bool backward = false) {
+        if (quick_) return;
+        closePopups();
+        // The open note comes first, so that one press leads to the one before it.
+        const auto notes = sessionNotes(trail_.recent(), linkRows, true);
+        const bool open = !notes.empty() && notes.front().note == note_.id;
+        if (notes.size() < (open ? 2u : 1u)) {
+            status(L"There is no other note to switch to");
+            return;
+        }
+        if (!switcher_.created()) switcher_.create(window_, theme_, chromeFonts_, [this] { switchNote(); }, LinkMenu::switcher);
+        switcherHeld_ = held;
+        const auto last = notes.size() - 1;
+        switcher_.openCentred(notes, backward ? last : open ? 1 : 0);
+        trace_.mark("SwitcherOpen");
+    }
+
+    void switchNote() {
+        const auto* chosen = switcher_.chosen();
+        if (!chosen) return switcher_.close();
+        const auto hit = *chosen;
+        switcher_.close();
+        openFromPalette(hit);
+    }
+
+    bool switcherKey(const MSG& message) {
+        const bool down = message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
+        if (!switcher_.visible()) {
+            if (message.message != WM_KEYDOWN || message.wParam != VK_TAB || quick_ || GetKeyState(VK_CONTROL) >= 0 ||
+                GetKeyState(VK_MENU) < 0) return false;
+            openSwitcher(true, GetKeyState(VK_SHIFT) < 0);
+            return true;
+        }
+        if (message.message == WM_KEYUP && message.wParam == VK_CONTROL && switcherHeld_) {
+            switchNote();
+            return false;
+        }
+        const bool press = message.message == WM_LBUTTONDOWN || message.message == WM_RBUTTONDOWN || message.message == WM_MBUTTONDOWN ||
+                           message.message == WM_NCLBUTTONDOWN || message.message == WM_NCRBUTTONDOWN;
+        if (press && message.hwnd != switcher_.handle()) switcher_.close();
+        if (!down) return false;
+        switch (message.wParam) {
+        case VK_TAB: switcher_.move(GetKeyState(VK_SHIFT) < 0 ? -1 : 1); return true;
+        case VK_UP: switcher_.move(-1); return true;
+        case VK_DOWN: switcher_.move(1); return true;
+        case VK_RETURN: switchNote(); return true;
+        case VK_ESCAPE: switcher_.close(); return true;
+        case VK_CONTROL: case VK_SHIFT: return true;
+        default: switcher_.close(); return false;
+        }
     }
 
     // ---- chrome=new U6: Sort Inbox ----------------------------------------------------------
@@ -4137,6 +4220,7 @@ private:
             loading_ = false;
             replace(result.note);
             resumePending_ = loadId_ != 0 && note_.id != 0;
+            if (!quick_) trail_.visit(note_.id);
             ready(false);
             if (destination_) locateHit();
             locateQuestion();
@@ -4175,6 +4259,7 @@ private:
                 panels_.refresh();
             }
             refreshTitle();
+            if (!quick_) trail_.visit(note_.id, true);  // A new note has its id now.
             saveState(session_.dirty() ? Saving::unsaved : Saving::saved);
             if (!committed_) {
                 committed_ = true;
@@ -4237,6 +4322,7 @@ private:
             panels_.query.ribbons = false;
             panels_.query.after = {};
             keepJournal(0);  // Another library's ids mean other notebooks.
+            trail_.clear();
             checkpointEdit_ = {};
             replace(std::nullopt);
             load(0);
@@ -5375,6 +5461,7 @@ private:
     }
 
     void closePopups() {
+        switcher_.close();
         closeLinkMenu();
         closeSlash();
         bubble_.hide();
@@ -5696,7 +5783,9 @@ private:
     FormatBar formatBar_;
     Bubble bubble_;
     SlashMenu slash_;
-    LinkMenu linkMenu_;
+    LinkMenu linkMenu_, switcher_;
+    bool switcherHeld_{};  // Letting go of Ctrl opens the chosen note.
+    Trail trail_;
     Backlinks backlinks_;
     std::wstring linkText_;          // What the link menu's rows were asked for.
     std::uint64_t linkSerial_{};     // The request still out for them, or 0.

@@ -1,6 +1,7 @@
 // U0 exit gate: every command in the menus exists in Commands, and the menus and
 // accelerators generated from the table match Phase 8 exactly (chrome=classic).
 #include "commands.h"
+#include "trail.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -25,6 +26,41 @@ std::string narrow(const std::wstring& text) {
     std::string out;
     for (const auto c : text) out += c < 128 ? static_cast<char>(c) : '?';
     return out;
+}
+
+void trail() {
+    using Ids = std::vector<NoteId>;
+    Trail t;
+    require(t.toward(true, 0).empty() && t.toward(false, 0).empty() && t.recent().empty(), "an empty trail");
+    for (const NoteId id : {1, 2, 3, 3, 0, 1, 4}) t.visit(id);
+    require(t.recent() == Ids{4, 1, 3, 2}, "recent: latest first, each once");
+    require(t.toward(true, 4) == Ids{1, 3, 2} && t.toward(false, 4).empty(), "back from the end");
+    require(t.toward(true, 0) == Ids{4, 1, 3, 2}, "back from a new page leads to the note before it");
+    t.step(true, 1);
+    require(t.toward(true, 4) == Ids{3, 2} && t.toward(false, 4) == Ids{4}, "a second step continues from the first");
+    t.step(true, 3);
+    t.visit(4);  // The open note was saved on the way.
+    t.visit(3);
+    require(t.toward(false, 3) == Ids{1, 4} && t.toward(true, 3) == Ids{2, 1}, "two steps back");
+    t.step(false, 1);
+    t.settle();
+    require(t.toward(false, 3) == Ids{1, 4}, "a step that failed is forgotten");
+    t.step(false, 4);  // 1 is in Trash: it is passed over.
+    t.visit(4);
+    require(t.toward(false, 4).empty(), "passed over");
+    t.step(true, 2);
+    t.visit(2);
+    t.visit(9);
+    require(t.toward(false, 9).empty() && t.toward(true, 9) == Ids{2, 1}, "a new note drops what was ahead");
+    // Back from a new page with text: it is saved first, and is then one step ahead.
+    t.step(true, 9);
+    t.visit(10, true);
+    t.visit(9);
+    require(t.toward(false, 9) == Ids{10} && t.toward(true, 9) == Ids{2, 1}, "a note saved on the way out is ahead");
+    for (NoteId id = 100; id < 350; ++id) t.visit(id);
+    require(t.recent().size() == 100 && t.toward(true, 349).size() == 99, "a long session is bounded");
+    t.clear();
+    require(t.recent().empty() && t.toward(true, 1).empty(), "cleared");
 }
 
 constexpr UINT separator = 0, submenu = 0xFFFFFFFF;
@@ -284,9 +320,12 @@ void checkPalette() {
             "Quick Note hides library commands");
     // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P, Ctrl+. (U3), Ctrl+, for Settings (U4) and
     // Ctrl+Alt+Shift+V to paste plain text, Ctrl+Shift+Enter to tick a task, Ctrl+Alt+P to pin and Ctrl+D
-    // for Today (U6), with no chord used twice.
+    // for Today, Alt+Left, Alt+Right and Ctrl+Tab (U6), with no chord used twice.
     const auto modern = acceleratorKeys(true);
-    require(modern.size() == acceleratorKeys().size() + 8, "modern adds eight keys");
+    require(modern.size() == acceleratorKeys().size() + 11, "modern adds eleven keys");
+    require(shortcutText(lookupCommand(backCommand)->keys[0]) == L"Alt+Left" && shortcutText(lookupCommand(forwardCommand)->keys[0]) ==
+            L"Alt+Right" && shortcutText(lookupCommand(switchCommand)->keys[0]) == L"Ctrl+Tab", "session note shortcuts");
+    trail();
     require(shortcutText(lookupCommand(pinCommand)->keys[0]) == L"Ctrl+Alt+P", "Pin shortcut");
     require(matchCommands(L"triage", normal).front()->id == sortCommand && lookupCommand(sortCommand)->keys[0].key == 0, "Sort Inbox");
     require(shortcutText(lookupCommand(todayCommand)->keys[0]) == L"Ctrl+D", "Today shortcut");

@@ -457,6 +457,14 @@ void sortInbox(const fs::path& path) {
     check(card.more && card.text.size() == 20000,"a long note is cut");
     store.trash(large,true);
     check(!inboxCard(path,large).found,"a note in Trash has no card");
+    // The notes of a session: in the order asked for, without those in Trash, filled with the latest.
+    auto live = liveNotes(path,{second,large,cell,987654,second},8,false);
+    check(live.size() == 2 && live[0].note == second && live[0].title == "Quiz" && live[0].notebook == 1 && live[1].note == cell &&
+          live[1].book == "Biology","live notes in order");
+    check(liveNotes(path,{second,cell},1,false).size() == 1 && liveNotes(path,{large},8,false).empty(),"a limit, and only Trash");
+    live = liveNotes(path,{cell},8,true);
+    check(live.size() == 8 && live[0].note == cell && std::ranges::count(live,cell,&Hit::note) == 1 &&
+          std::ranges::count(live,large,&Hit::note) == 0,"filled with the latest notes");
     // Undoing a move returns the note to its place, whatever moved since.
     queue = inboxQueue(path);
     const auto revision = store.load(first).value().revision;

@@ -68,6 +68,9 @@ Icon commandIcon(UINT id) {
     case pinCommand: return Icon::pin;
     case todayCommand: case dateCommand: return Icon::calendar;
     case sortCommand: return Icon::inbox;
+    case backCommand: return Icon::chevronLeft;
+    case forwardCommand: return Icon::chevronRight;
+    case switchCommand: return Icon::note;
     case settingsCommand: return Icon::settings;
     case noteInfoCommand: return Icon::info;
     case commandPalette: return Icon::keyboard;

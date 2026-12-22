@@ -48,7 +48,7 @@ paperly_first_party(paperly_theme_test)
 add_test(NAME ui_theme COMMAND paperly_theme_test)
 
 add_executable(paperly_commands_test commands_test.cpp ../src/win/commands.cpp)
-target_include_directories(paperly_commands_test PRIVATE ../src/win)
+target_include_directories(paperly_commands_test PRIVATE ../src/win ../src/store)
 target_compile_definitions(paperly_commands_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
 target_link_libraries(paperly_commands_test PRIVATE user32)
 paperly_first_party(paperly_commands_test)

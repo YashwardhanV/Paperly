@@ -111,6 +111,11 @@ struct TodayNote {
 TodayNote findToday(const std::filesystem::path& directory, NoteId preferred, const std::string& name,
                     const std::string& title);
 
+// The notes of ids that are not in Trash, in that order, at most limit of them (U6). fill adds the
+// notes used last when there are fewer. Only note, notebook, title and book are set.
+std::vector<Hit> liveNotes(const std::filesystem::path& directory, const std::vector<NoteId>& ids, std::size_t limit,
+                           bool fill);
+
 // Sort Inbox (U6): the live notes in Inbox in their listed order, and every notebook.
 struct InboxItem {
     NoteId note{};

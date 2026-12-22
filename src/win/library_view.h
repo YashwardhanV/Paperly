@@ -135,7 +135,8 @@ private:
     const Theme* theme_{};
     ChromeFonts* fonts_{};
     Host host_;
-    ChromeButton newNote_, more_, settings_;
+    void showSort();
+    ChromeButton newNote_, more_, sort_, settings_;
     UINT aside_{};
     Canvas canvas_, sideCanvas_, rowCanvas_;
     HBRUSH mica_{}, surface_{};

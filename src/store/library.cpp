@@ -5,6 +5,10 @@
 #include "sqlite.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
+#include <set>
+#include <string_view>
 #include <tuple>
 
 namespace paperly {
@@ -294,6 +298,90 @@ void links(sqlite3* db, NoteId note, Page& page) {
     while (to.next()) page.targets.push_back({to.number(0),to.string(2),to.number(3) != 0,to.number(1) != 0});
 }
 
+// The words of a note that may say where it belongs: distinct, 300 at most, without the commonest
+// English ones. The search index folds case and accents when it looks each one up.
+std::vector<std::u16string> tellingWords(sqlite3* db, NoteId note) {
+    static const std::set<std::u16string_view> common{u"about",u"after",u"all",u"also",u"and",u"any",u"are",u"but",u"can",
+        u"did",u"does",u"for",u"from",u"had",u"has",u"have",u"how",u"into",u"its",u"just",u"more",u"not",u"now",u"one",u"our",
+        u"out",u"over",u"she",u"some",u"than",u"that",u"the",u"their",u"them",u"then",u"there",u"these",u"they",u"this",u"was",
+        u"were",u"what",u"when",u"where",u"which",u"who",u"will",u"with",u"would",u"you",u"your"};
+    constexpr std::size_t most = 300;
+    std::vector<std::u16string> words;
+    std::set<std::u16string> seen;
+    const auto split = [&](const std::u16string& text) {
+        std::u16string word;
+        for (std::size_t i = 0; i <= text.size() && words.size() < most; ++i) {
+            const char16_t c = i < text.size() ? text[i] : u' ';
+            const bool ascii = c < 0x80;
+            const bool part = ascii ? (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') :
+                c >= 0xc0 && !(c >= 0x2000 && c <= 0x206f) && !(c >= 0x3000 && c <= 0x303f);
+            if (part) {
+                word += c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 32) : c;
+                continue;
+            }
+            const bool plain = std::ranges::all_of(word,[](char16_t x) { return x < 0x80; });
+            if (word.size() >= (plain ? 3u : 2u) && word.size() <= 64 && !common.contains(word) && seen.insert(word).second)
+                words.push_back(word);
+            word.clear();
+        }
+    };
+    Statement title(db,"SELECT coalesce(manual_title,'') FROM notes WHERE id=?");
+    title.bind(1,note);
+    if (title.next()) split(title.units(0));
+    Statement blocks(db,"SELECT substr(text_utf8,1,4000) FROM blocks WHERE note_id=? ORDER BY sort_key,id LIMIT 200");
+    blocks.bind(1,note);
+    while (words.size() < most && blocks.next()) split(blocks.units(0));
+    return words;
+}
+
+// The notebook with the most matches for the note's five rarest words. Only words that some filed
+// note holds can tell anything, and one found in 200 paragraphs is not rare.
+NoteId suggestion(sqlite3* db, NoteId note, const std::vector<Notebook>& books) {
+    struct Word {
+        std::size_t total{};
+        std::map<NoteId,int> books;
+    };
+    constexpr std::size_t many = 200, rarest = 5;
+    std::vector<Word> words;
+    Statement match(db,("SELECT n.notebook_id,n.deleted_utc IS NULL FROM (SELECT rowid AS id FROM block_fts WHERE block_fts MATCH ? "
+                        "LIMIT " + std::to_string(many) + ") f JOIN blocks b ON b.id=f.id JOIN notes n ON n.id=b.note_id").c_str());
+    for (const auto& text : tellingWords(db,note)) {
+        match.bind(1,u'"' + text + u'"');
+        Word word;
+        std::size_t rows{};
+        while (match.next()) {
+            ++rows;
+            if (match.number(0) == 1 || !match.number(1)) continue;
+            ++word.total;
+            ++word.books[match.number(0)];
+        }
+        match.reset();
+        if (word.total && rows < many) words.push_back(std::move(word));
+    }
+    std::ranges::stable_sort(words,{},&Word::total);
+    if (words.size() > rarest) words.resize(rarest);
+    std::map<NoteId,std::pair<int,int>> score;  // Matches, then how many of the words.
+    for (const auto& word : words) for (const auto& [book,found] : word.books) {
+        score[book].first += found;
+        ++score[book].second;
+    }
+    NoteId best{};
+    std::pair<int,int> top{};
+    // An equal score goes to the notebook listed first.
+    for (const auto& book : books) if (const auto found = score.find(book.id); found != score.end() && found->second > top) {
+        best = book.id;
+        top = found->second;
+    }
+    return best;
+}
+
+std::vector<Notebook> notebooks(sqlite3* db) {
+    std::vector<Notebook> result;
+    Statement books(db,"SELECT id,title,appearance FROM notebooks ORDER BY sort_key,id");
+    while (books.next()) result.push_back({books.number(0),books.string(1),decodeAppearance(books.string(2)).value()});
+    return result;
+}
+
 void counts(sqlite3* db, Page& page) {
     Statement live(db,"SELECT notebook_id,count(*) FROM notes WHERE deleted_utc IS NULL GROUP BY notebook_id");
     while (live.next()) {
@@ -356,6 +444,15 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
     }
     case Mutation::move:
         if (id <= 0) throw StoreError(StoreProblem::conflict);
+        if (change.position) {
+            Statement back(db_,"UPDATE notes SET notebook_id=?2,sort_key=?3 WHERE id=?1 AND deleted_utc IS NULL");
+            back.bind(1,note);
+            back.bind(2,id);
+            back.bind(3,*change.position);
+            back.next();
+            if (!sqlite3_changes(db_)) throw StoreError(StoreProblem::conflict);
+            break;
+        }
         update(db_,"UPDATE notes SET notebook_id=?2,sort_key=coalesce((SELECT max(sort_key) FROM notes "
                    "WHERE notebook_id=?2),0)+1024 WHERE id=?1 AND deleted_utc IS NULL",note,id);
         break;
@@ -406,6 +503,76 @@ bool notePinned(const std::filesystem::path& directory, NoteId note) {
     Statement query(reader.get(),"SELECT pinned_utc IS NOT NULL FROM notes WHERE id=?");
     query.bind(1,note);
     return query.next() && query.number(0);
+}
+
+InboxQueue inboxQueue(const std::filesystem::path& directory) {
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    sql::execute(reader.get(),"BEGIN");
+    InboxQueue queue;
+    queue.books = notebooks(reader.get());
+    Statement notes(reader.get(),"SELECT id,sort_key,coalesce(manual_title,derived_title) FROM notes WHERE notebook_id=1 AND "
+                                 "deleted_utc IS NULL ORDER BY pinned_utc IS NULL,sort_key,id");
+    while (notes.next()) queue.notes.push_back({notes.number(0),notes.number(1),notes.string(2)});
+    return queue;
+}
+
+InboxCard inboxCard(const std::filesystem::path& directory, NoteId note) {
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    sql::execute(reader.get(),"BEGIN");
+    InboxCard card;
+    Statement row(reader.get(),"SELECT coalesce(n.manual_title,n.derived_title),coalesce(n.manual_title,'')<>'',n.pinned_utc IS NOT NULL,"
+        "coalesce(nullif(n.appearance,''),k.appearance),(SELECT max(created_utc) FROM revisions WHERE note_id=n.id),n.source "
+        "FROM notes n JOIN notebooks k ON k.id=n.notebook_id WHERE n.id=? AND n.notebook_id=1 AND n.deleted_utc IS NULL");
+    row.bind(1,note);
+    if (!row.next()) return card;
+    card.found = true;
+    card.title = row.string(0);
+    bool named = row.number(1) != 0;
+    card.pinned = row.number(2) != 0;
+    if (const auto look = decodeAppearance(row.string(3))) card.look = *look;
+    if (!row.isNull(4)) card.edited = row.string(4);
+    if (!row.isNull(5)) card.source = row.string(5);
+    constexpr std::size_t most = 20000;
+    Statement title(reader.get(),"SELECT ?1");
+    title.bind(1,card.title);
+    title.next();
+    const auto heading = title.units(0);
+    Statement blocks(reader.get(),"SELECT substr(text_utf8,1,20001),kind,depth,attr_json FROM blocks WHERE note_id=? ORDER BY sort_key,id");
+    blocks.bind(1,note);
+    bool first = true;
+    while (blocks.next()) {
+        const auto text = blocks.units(0);
+        const auto start = text.find_first_not_of(u" \t");
+        if (!named && start != std::u16string::npos) {
+            named = true;
+            // Leave out the line the title shows in full; a longer one is worth reading here too.
+            if (text.substr(start,text.find_last_not_of(u" \t") - start + 1) == heading) continue;
+        }
+        if (first && start == std::u16string::npos) continue;
+        if (card.text.size() >= most) {
+            card.more = true;
+            break;
+        }
+        if (!first) card.text += u'\n';
+        first = false;
+        const auto kind = blocks.string(1);
+        if (kind == "list" || kind == "task") card.text.append(static_cast<std::size_t>(blocks.number(2)) * 4,u' ');
+        if (kind == "list") card.text += u"\u2022 ";
+        if (kind == "task") card.text += blocks.string(3).find("true") != std::string::npos ? u"\u2611 " : u"\u2610 ";
+        card.text += text;
+    }
+    if (card.text.size() > most) {
+        auto end = most;
+        if (card.text[end] >= 0xdc00 && card.text[end] <= 0xdfff) --end;
+        card.text.resize(end);
+        card.more = true;
+    }
+    while (!card.text.empty() && card.text.back() == u'\n') card.text.pop_back();
+    return card;
 }
 
 TodayNote findToday(const std::filesystem::path& directory, NoteId preferred, const std::string& name,
@@ -474,8 +641,11 @@ Page browse(const std::filesystem::path& directory, const LibraryQuery& query,
         links(db,query.linksOf,page);
         return page;
     }
-    Statement books(db,"SELECT id,title,appearance FROM notebooks ORDER BY sort_key,id");
-    while (books.next()) page.books.push_back({books.number(0),books.string(1),decodeAppearance(books.string(2)).value()});
+    page.books = notebooks(db);
+    if (query.suggestFor > 0) {
+        page.suggested = suggestion(db,query.suggestFor,page.books);
+        return page;
+    }
     if (query.text.empty()) titles(db,query,page);
     else {
         if (query.scope != Scope::body) search(db,query,page,0,progress);

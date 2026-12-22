@@ -69,7 +69,7 @@ void Reader::run() {
             });
             if (stopping_) return;
             // What answers typing goes first.
-            for (const auto next : {Channel::palette, Channel::links, Channel::list, Channel::backlinks}) {
+            for (const auto next : {Channel::palette, Channel::links, Channel::list, Channel::backlinks, Channel::sort}) {
                 const auto i = static_cast<std::size_t>(next);
                 auto& slot = slots_[i];
                 if (!slot.pending) continue;

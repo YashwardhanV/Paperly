@@ -20,6 +20,8 @@ struct LibraryChange {
     std::string name{};
     // create: the new notebook's look. Without one it copies Inbox, as before U4.
     std::optional<Appearance> defaults{};
+    // move: the note's place in the notebook, to undo a move (U6). Without one it goes last.
+    std::optional<std::int64_t> position{};
 };
 // typing: words, with a prefix match on the last word only (the word still being typed).
 enum class SearchMode { words, prefix, literal, typing };
@@ -48,6 +50,8 @@ struct LibraryQuery {
     NoteId linksOf{};
     // U6, with notebook 0: only notes that hold a ribbon.
     bool ribbons{};
+    // U6: only Page suggested, the notebook whose notes are most like this one.
+    NoteId suggestFor{};
 };
 struct Hit {
     NoteId note{}, notebook{};
@@ -83,6 +87,7 @@ struct Page {
     int due{};  // Questions due for review (U5).
     int marked{};  // Live notes with a ribbon (U6).
     std::vector<LinkTarget> targets;
+    NoteId suggested{};  // With LibraryQuery::suggestFor; 0 when nothing is alike.
 };
 // Note info (U4): when a note was first and last saved, and how many versions it keeps.
 struct NoteFacts {
@@ -105,6 +110,27 @@ struct TodayNote {
 };
 TodayNote findToday(const std::filesystem::path& directory, NoteId preferred, const std::string& name,
                     const std::string& title);
+
+// Sort Inbox (U6): the live notes in Inbox in their listed order, and every notebook.
+struct InboxItem {
+    NoteId note{};
+    std::int64_t position{};
+    std::string title;
+};
+struct InboxQueue {
+    std::vector<InboxItem> notes;
+    std::vector<Notebook> books;
+};
+InboxQueue inboxQueue(const std::filesystem::path& directory);
+// One Inbox note to look at. text starts after the line the title came from, and stops after about
+// 20,000 characters (more). found is false when the note is no longer in Inbox.
+struct InboxCard {
+    bool found{}, pinned{}, more{};
+    std::string title, edited, source;
+    std::u16string text;
+    Appearance look;
+};
+InboxCard inboxCard(const std::filesystem::path& directory, NoteId note);
 
 // Where a link leads now.
 LinkTarget linkTarget(const std::filesystem::path& directory, NoteId note);

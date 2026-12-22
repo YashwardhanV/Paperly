@@ -330,7 +330,7 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [x] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, and Pin and Today on `ui/u6-pin-today`; the other four features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, and Sort Inbox on `ui/u6-sort-inbox`; the other three features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
 - The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. Links come back as links only in the library they were copied from.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
@@ -356,6 +356,12 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - Today creates the Journal notebook on its first use, and the note at once, with the date as its title. The arrow keys pass the Today row; Enter or a click opens the note.
 - Today finds its note by title in its notebook, so a renamed one is not found and Ctrl+D starts another. Restoring a library sets the notebook back to Journal.
 - `chrome=classic` lists pinned notes first too, without a mark, and has neither command.
+- Sort Inbox opens from a Sort button beside the Inbox heading, the Inbox menu and the command list. It has no shortcut of its own.
+- Undo last (Ctrl+Z) takes back every step made since the page opened, in order. An undone move returns the note to its old place in Inbox.
+- Keys 1–9 are the first nine notebooks in sidebar order. A suggested notebook further down is offered as 0, and M opens the list of all of them.
+- The suggestion looks at the note's first 300 distinct words. It leaves out common English words and any word found in 200 or more paragraphs, and counts only notes already in a notebook. With nothing alike, nothing is suggested.
+- After skips the page ends on “That was the last note”, with the number left and a button to go through them again. “Inbox is empty” is said only when it is.
+- The card shows the note as plain text, up to about 20,000 characters. The board's “from Ctrl Alt N” is left out, because the library does not record how a note was made.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

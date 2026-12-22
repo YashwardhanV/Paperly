@@ -42,7 +42,7 @@ constexpr UINT settingsCommand = 315, noteInfoCommand = 316, exportShowCommand =
 // chrome=new U6.
 constexpr UINT pastePlain = 319, copyForAi = 320, toggleTaskCommand = 321;
 constexpr UINT linkCommand = 322, unlinkCommand = 323, openLinkCommand = 324;
-constexpr UINT pinCommand = 325, todayCommand = 326;
+constexpr UINT pinCommand = 325, todayCommand = 326, sortCommand = 327;
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {

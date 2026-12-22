@@ -29,6 +29,7 @@
 #include "export_sheet.h"
 #include "preferences.h"
 #include "review_view.h"
+#include "sort_view.h"
 #include "schedule.h"
 #include "settings_view.h"
 #include "slips.h"
@@ -1013,6 +1014,7 @@ private:
         slips_.restyle();
         revisionBar_.restyle();
         review_.restyle();
+        sort_.restyle();
         findBar_.restyle();
         toast_.restyle();
         formatBar_.restyle();
@@ -1219,6 +1221,7 @@ private:
             if (wParam == static_cast<WPARAM>(Channel::palette)) palette_.receive(static_cast<std::uint64_t>(lParam));
             else if (wParam == static_cast<WPARAM>(Channel::links)) linkRowsReady(static_cast<std::uint64_t>(lParam));
             else if (wParam == static_cast<WPARAM>(Channel::backlinks)) linksReady(static_cast<std::uint64_t>(lParam));
+            else if (wParam == static_cast<WPARAM>(Channel::sort)) sortSuggested(static_cast<std::uint64_t>(lParam));
             return 0;
         case pageMessage:
             if (panels_.receive()) {
@@ -1295,7 +1298,7 @@ private:
         if (!normal || mode != LibraryMode::drawer) library_.drawerOpen = false;
         const bool docked = normal && !libraryHidden_ && mode != LibraryMode::drawer;
         // Settings, Review and revision mode take the note list's place beside the sidebar.
-        const int left = docked ? (settingsOpen_ || reviewOpen_ || revision_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
+        const int left = docked ? (settingsOpen_ || reviewOpen_ || sortOpen_ || revision_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
         if (docked) library_.place(0, band, left, height - band, mode);
         else if (normal && library_.drawerOpen) library_.place(0, band, std::min(dip(356), width - dip(40)), height - band, mode);
         else library_.place(0, 0, 0, 0, mode);
@@ -1314,7 +1317,7 @@ private:
         if (dock) panels_.right = 0;
         const int columnRight = width - panels_.right;
         const int column = std::max(0, columnRight - left);
-        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_ || reviewOpen_;
+        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_ || reviewOpen_ || sortOpen_;
         ShowWindow(editor_, overlay ? SW_HIDE : SW_SHOWNA);
         const bool compact = column < dip(540);
         // Margin chips need 36 DIP to the left of the text; Study paper keeps a wide margin.
@@ -1388,6 +1391,7 @@ private:
         toast_.place({left, band, columnRight, footer});
         if (settingsOpen_) settings_.place(left, band, width - left, height - band);
         if (reviewOpen_) review_.place(left, band, width - left, height - band);
+        if (sortOpen_ && !sortWaiting_) sort_.place(left, band, width - left, height - band);
         if (dock) study_.place(left, height - dockHeight, width - left, dockHeight, true);
         else if (panels_.right) study_.place(columnRight, band, width - columnRight, height - band, false);
         else study_.hide();
@@ -1409,6 +1413,7 @@ private:
         if (library_.ownsEdit(message.hwnd)) return library_.editKey(message);
         if (settingsOpen_ && settings_.keyboard(message)) return true;
         if (reviewOpen_ && review_.keyboard(message)) return true;
+        if (sortOpen_ && sort_.keyboard(message)) return true;
         if (revision_ && revisionKey(message)) return true;
         if (study_.keyboard(message)) return true;
         if (message.message != WM_KEYDOWN) return false;
@@ -1457,7 +1462,12 @@ private:
 
     bool modernCommand(UINT id) {
         if (revision_ && revisionCommand(id)) return true;
-        if (settingsOpen_ || reviewOpen_) {
+        // On the Sort Inbox page these mean the note it shows, not the one behind it.
+        if (sortOpen_ && (id == pinCommand || id == trashCommand)) {
+            sort_.run(id == pinCommand ? sortPinId : sortTrashId);
+            return true;
+        }
+        if (settingsOpen_ || reviewOpen_ || sortOpen_) {
             switch (id) {
             case newPage: case rowNewNote: case openHit: case rowOpen: case rowRestore: case inboxCommand:
             case listDrawer: case findCommand: case focusCommand: case quickCommand: case exportCommand:
@@ -1475,6 +1485,11 @@ private:
         if (id == reviewCommand) {
             if (reviewOpen_) closeReview();
             else openReview(true);
+            return true;
+        }
+        if (id == sortCommand) {
+            if (sortOpen_) closeSort();
+            else openSort();
             return true;
         }
         if (id >= studyTabBase && id < studyTabBase + 3) {
@@ -1690,9 +1705,11 @@ private:
         if (shownStyle(editor_) && !revision_) areas.push_back(editor_);
         if (backlinks_.handle() && shownStyle(backlinks_.handle())) areas.push_back(backlinks_.target());
         if (reviewOpen_) areas.push_back(review_.handle());
+        if (sortOpen_) areas.push_back(sort_.handle());
         if (study_.created() && shownStyle(study_.handle())) areas.push_back(study_.target());
         if (areas.empty()) return;
         const auto focus = study_.hasFocus() ? study_.target() : reviewOpen_ && review_.hasFocus() ? review_.handle() :
+                           sortOpen_ && sort_.hasFocus() ? sort_.handle() :
                            backlinks_.hasFocus() ? backlinks_.target() : GetFocus();
         auto i = static_cast<std::size_t>(std::ranges::find(areas, focus) - areas.begin());
         if (i == areas.size()) {
@@ -1703,6 +1720,7 @@ private:
         if (next == library_.list()) library_.focusList();
         else if (next == formatBar_.toolbar()) formatBar_.focus();
         else if (reviewOpen_ && next == review_.handle()) review_.focus();
+        else if (sortOpen_ && next == sort_.handle()) sort_.focus();
         else SetFocus(next);
     }
 
@@ -2182,6 +2200,7 @@ private:
         endRevision();
         closeSettings();
         closeReview();
+        closeSort();
     }
 
     void indicateMarks() {
@@ -2515,6 +2534,129 @@ private:
         if (focused && shownStyle(editor_)) SetFocus(editor_);
         if (!panels_.blocked) panels_.refresh();
         trace_.mark("ReviewClosed");
+    }
+
+    // ---- chrome=new U6: Sort Inbox ----------------------------------------------------------
+    void openSort() {
+        if (quick_ || !organizeReady()) return;
+        if (focus_) toggleFocus();
+        closePages();
+        ensurePalette();  // It gives the reader its folder.
+        if (!sort_.created()) sort_.create(window_, theme_, chromeFonts_, SortView::Host{
+            [this] { return inboxQueue(preferences_.parent_path()); },
+            [this](NoteId note) { return inboxCard(preferences_.parent_path(), note); },
+            [this](NoteId note) {
+                LibraryQuery query;
+                query.suggestFor = sortAsked_ = note;
+                reader_.request(Channel::sort, query);
+            },
+            [this](NoteId note, const LibraryChange& change) { return sortWrite(Action::organize, note, change); },
+            [this](NoteId note, bool trashed) { return sortWrite(trashed ? Action::trash : Action::reinstate, note, {}); },
+            [this](NoteId note) { return sortNewBook(note); },
+            [this](const std::vector<Notebook>& books) { return moveSheet(sheetEnv(), books, 1, false, std::nullopt); },
+            [this] {
+                closeSort();
+                // The open note went to Trash from here: show the latest one, as Trash does elsewhere.
+                if (std::exchange(sortEmptied_, false) && !note_.id && !session_.dirty() && organizeReady()) load(0);
+                else if (shownStyle(editor_)) SetFocus(editor_);
+            },
+            [this] {
+                closeSort();
+                status(L"Sort Inbox could not read the library. Try again.");
+            },
+            [this](const char* mark) { trace_.mark(mark); }});
+        if (palette_.isOpen()) palette_.close();
+        closePopups();
+        if (findBar_.visible()) findBar_.close();
+        sortOpen_ = true;
+        sortEmptied_ = false;
+        library_.drawerOpen = false;
+        panels_.studying = false;
+        if (panels_.place() != 1) panels_.selectBook(1);
+        library_.aside(sortCommand);
+        // The open note may be in Inbox: what was just typed is saved before it is shown.
+        if (session_.dirty() || working_) {
+            sortWaiting_ = true;
+            if (!working_) flush();
+            if (errorButtons_ || !working_) startSort();
+        } else startSort();
+    }
+
+    void startSort() {
+        sortWaiting_ = false;
+        if (!sortOpen_) return;
+        sort_.show(true);
+        layout();
+        try {
+            sort_.start();
+        } catch (...) {
+            closeSort();
+            status(L"Sort Inbox could not read the library. Try again.");
+            return;
+        }
+        if (!sortOpen_) return;
+        sort_.focus();
+        trace_.mark("SortOpen");
+    }
+
+    void closeSort() {
+        if (!sortOpen_) return;
+        sortOpen_ = sortWaiting_ = false;
+        reader_.cancel(Channel::sort);
+        const bool focused = sort_.hasFocus();
+        sort_.show(false);
+        library_.aside(0);
+        layout();
+        if (focused && shownStyle(editor_)) SetFocus(editor_);
+        if (!panels_.blocked) panels_.refresh();
+        trace_.mark("SortClosed");
+    }
+
+    bool sortWrite(Action action, NoteId note, const LibraryChange& change) {
+        if (!organizeReady() || working_) return false;
+        change_ = change;
+        sorting_ = note;
+        aim(action, note);
+        if (working_ || session_.pending() == action) return true;
+        sorting_ = 0;
+        return false;
+    }
+
+    // The notebook is made first; its completion moves the note.
+    bool sortNewBook(NoteId note) {
+        const auto name = askText(L"New notebook", L"Name", "", false, 256, std::nullopt, L"Create and move");
+        if (!name || !sortOpen_) return false;
+        return sortWrite(Action::organize, note, {Mutation::create, 0, *name, newBookLook()});
+    }
+
+    void sortSuggested(std::uint64_t serial) {
+        const auto result = reader_.take(Channel::sort, serial);
+        if (result && result->page && sortOpen_) sort_.suggested(sortAsked_, result->page->suggested);
+    }
+
+    // A write from Sort Inbox is done. The page may be closed by now; the open note still has to follow.
+    void sorted(const Completion& result, NoteId note) {
+        enableEditing(true);
+        const auto kind = result.change.kind;
+        if (result.operation == Operation::organize && kind == Mutation::create) {
+            if (!sortWrite(Action::organize, note, {Mutation::move, result.change.notebook})) sort_.failed(L"The note was not moved. Try again.");
+            return;
+        }
+        if (note == note_.id && result.operation == Operation::organize && kind == Mutation::move) {
+            note_.notebook = result.change.notebook;
+            defaults_ = result.defaults;
+            if (!appearance_) palette();
+        } else if (note == note_.id && result.operation == Operation::trash) {
+            defaults_ = inboxDefaults_;
+            const bool focused = sort_.hasFocus();
+            replace(std::nullopt);
+            enableEditing(true);
+            sortEmptied_ = true;
+            // An empty page takes the focus; hidden behind this one it would swallow the next key.
+            if (sortOpen_ && focused) sort_.focus();
+        }
+        panels_.refresh();
+        sort_.done();
     }
 
     void gradeQuestion(const DueQuestion& q, const ReviewState& state) {
@@ -3883,6 +4025,15 @@ private:
             result.operation == Operation::reinstate || result.operation == Operation::purge;
         const bool targeted = aimedOperation && std::exchange(targeted_, false);
         const bool saving = result.operation == Operation::save || result.operation == Operation::saveView;
+        // A save of the open note can come before the write that Sort Inbox asked for.
+        const NoteId sorting = aimedOperation || (result.error && result.operation != Operation::saveView) ? std::exchange(sorting_, 0) : 0;
+        if (sorting && aimedOperation && result.error) {
+            enableEditing(true);
+            panels_.refresh();
+            sort_.failed(problemText(*result.error));
+            if (session_.needsFlush()) flush();
+            return;
+        }
         if (result.operation == Operation::load && destination_ && result.noteId != loadId_) {
             load(loadId_);
             return;
@@ -3908,6 +4059,7 @@ private:
             status(copySavedGeneration_ == session_.generation() ? recoveredCopyStatus : problemText(*result.error));
             // Review was waiting for this save: the page, with Retry, matters more.
             if (reviewWaiting_) closeReview();
+            if (sortWaiting_ || sorting) closeSort();
             errorActions(true);
             if (conflict_) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
             if (result.operation != Operation::load) enableEditing(true);
@@ -3923,7 +4075,8 @@ private:
         case Operation::restoreLibrary: surface_.lost.clear(); break;
         default: break;
         }
-        switch (result.operation) {
+        if (sorting) sorted(result, sorting);
+        else switch (result.operation) {
         case Operation::organize: {
             const auto done = result.change.kind;
             if (std::exchange(journalWaiting_, false) && done == Mutation::create) {
@@ -4092,6 +4245,7 @@ private:
         if (std::exchange(linksStale_, false)) refreshLinks();
         if (working_) return;
         if (reviewWaiting_ && !session_.dirty()) startReview();
+        if (sortWaiting_ && !session_.dirty()) startSort();
         if (session_.needsFlush()) flush();
         else if (saving && session_.dirty()) {
             SetTimer(window_, saveTimer, 1, nullptr);
@@ -5611,6 +5765,9 @@ private:
     std::optional<Revision> revision_;
     ReviewView review_;
     bool reviewOpen_{}, reviewWaiting_{};
+    SortView sort_;
+    bool sortOpen_{}, sortWaiting_{}, sortEmptied_{};
+    NoteId sorting_{}, sortAsked_{};  // The note a write from Sort Inbox is about, and the one a suggestion is for.
     std::int64_t openKey_{};
     std::string dueDay_;
     int wheel_{};

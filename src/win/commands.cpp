@@ -188,6 +188,8 @@ constexpr CommandInfo table[] = {
     {pinCommand, Menu::none, L"&Pin or unpin note", L"Pin or unpin note", L"top keep favourite favorite star", {{FCONTROL | FALT, 'P'}},
      modern | normalOnly, nullptr},
     {todayCommand, Menu::none, L"&Today", L"Open today's note", L"journal diary daily date", {ctrl('D')}, modern | normalOnly, nullptr},
+    {sortCommand, Menu::none, L"&Sort Inbox", L"Sort Inbox", L"file quick notes organize move triage empty", {}, modern | normalOnly,
+     nullptr},
     {rowPin, Menu::none, L"&Pin to top", L"Pin or unpin this note", L"", {}, row, nullptr},
     {copyForAi, Menu::none, L"Copy for &AI", L"Copy for AI", L"md markdown clipboard chat claude chatgpt notebook source",
      {}, modern, nullptr},

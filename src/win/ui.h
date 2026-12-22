@@ -61,6 +61,7 @@ enum class ButtonLook : unsigned char {
     check,     // A check box and its label.
     card,      // A choice card: label in semibold, hint below it.
     suggested, // A card with an accent ring that is not a checked state: Good in Review.
+    tile,      // U6 Sort Inbox: a card with a keycap, a notebook's cover and its name; on: the suggestion.
 };
 
 // The track behind a segmented control's choices.
@@ -94,6 +95,9 @@ public:
     void label(std::wstring value);
     void hint(std::wstring value);
     void icon(std::optional<Icon> value);
+    // A keycap before the label, and a notebook cover after it on a tile (U6).
+    void badge(std::wstring value);
+    void swatch(std::optional<COLORREF> value);
     // Chips and toggles: checked state, reported to assistive technology too.
     void on(bool value);
     // True for a segment, card, switch or check box: Space chooses it, and Enter in a sheet
@@ -109,7 +113,9 @@ private:
     HWND window_{};
     ButtonLook look_{};
     std::optional<Icon> icon_;
-    std::wstring label_, hint_;
+    std::wstring label_, hint_, badge_;
+    std::optional<COLORREF> swatch_;
+    int badgeWidth(const ChromeFonts& fonts) const;
     bool on_{}, hot_{}, tracking_{};
     Canvas canvas_;
 };

@@ -173,10 +173,34 @@ void ChromeButton::icon(std::optional<Icon> value) {
     if (window_) InvalidateRect(window_, nullptr, FALSE);
 }
 
+void ChromeButton::badge(std::wstring value) {
+    if (value == badge_) return;
+    badge_ = std::move(value);
+    if (window_) InvalidateRect(window_, nullptr, FALSE);
+}
+
+void ChromeButton::swatch(std::optional<COLORREF> value) {
+    swatch_ = value;
+    if (window_) InvalidateRect(window_, nullptr, FALSE);
+}
+
+int ChromeButton::badgeWidth(const ChromeFonts& fonts) const {
+    if (badge_.empty()) return 0;
+    SIZE size{};
+    if (const auto dc = GetDC(window_)) {
+        const auto old = SelectObject(dc, fonts.meta);
+        GetTextExtentPoint32W(dc, badge_.c_str(), static_cast<int>(badge_.size()), &size);
+        SelectObject(dc, old);
+        ReleaseDC(window_, dc);
+    }
+    return std::max<int>(scaled(20, fonts.dpi), size.cx + scaled(12, fonts.dpi));
+}
+
 void ChromeButton::on(bool value) {
     if (on_ == value) return;
     on_ = value;
     if (!window_) return;
+    if (look_ == ButtonLook::tile) return void(InvalidateRect(window_, nullptr, FALSE));  // Its name says it.
     setState(window_, STATE_SYSTEM_FOCUSABLE | (value ? STATE_SYSTEM_CHECKED : 0));
     NotifyWinEvent(EVENT_OBJECT_STATECHANGE, window_, OBJID_CLIENT, CHILDID_SELF);
     InvalidateRect(window_, nullptr, FALSE);
@@ -190,6 +214,7 @@ int ChromeButton::preferredWidth(const ChromeFonts& fonts) const {
     int width = d(look_ == ButtonLook::chip || look_ == ButtonLook::segment ? 28 : look_ == ButtonLook::check ? 26 :
                   look_ == ButtonLook::secondary || look_ == ButtonLook::danger ? 32 : 20);
     if (icon_) width += d(22);
+    if (!badge_.empty()) width += badgeWidth(fonts) + d(4);
     if (const auto dc = GetDC(window_)) {
         const bool strong = look_ == ButtonLook::primary || look_ == ButtonLook::caption || look_ == ButtonLook::danger ||
                             (look_ == ButtonLook::segment && on_);
@@ -293,6 +318,38 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
         c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
         return true;
     }
+    case ButtonLook::tile: {
+        RECT face = all;
+        InflateRect(&face, -1, -1);
+        if (on_) {
+            c.fillRound(face, radius, t.contrast() ? t.selected : mix(t.card, t[Token::accent], t.dark() ? 34 : 14));
+            c.strokeRound(face, radius, t.contrast() ? t.selectedRing : t[Token::accent], static_cast<float>(d(2)));
+            if (t.contrast()) ink = secondary = t.selectedInk;
+        } else {
+            c.fillRound(face, radius, hot_ || pressed ? t.hover : t.card);
+            c.strokeRound(face, radius, t.cardRing, 1.f);
+        }
+        const int middle = all.bottom / 2, w = badgeWidth(fonts);
+        const RECT cap{d(12), middle - d(10), d(12) + w, middle + d(10)};
+        c.strokeRound(cap, static_cast<float>(d(4)), on_ && t.contrast() ? ink : t.fieldRing, 1.f);
+        c.text(badge_, cap, fonts.meta, secondary, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        int left = cap.right + d(10);
+        if (swatch_) {
+            c.fillRound({left, middle - d(7), left + d(11), middle + d(8)}, static_cast<float>(d(2)), *swatch_);
+            left += d(20);
+        }
+        const int half = hint_.empty() ? d(10) : d(17);
+        c.text(label_, {left, middle - half, all.right - d(8), middle - half + d(20)}, swatch_ ? fonts.strong : fonts.body, ink,
+               DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (!hint_.empty()) c.text(hint_, {left, middle + d(1), all.right - d(8), middle + d(17)}, fonts.meta, secondary,
+                                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        if (focused) {
+            InflateRect(&face, -d(2), -d(2));
+            c.focusRing(face, radius - static_cast<float>(d(2)), on_ && !t.contrast() ? t[Token::ink] : ringColor, dpi);
+        }
+        c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
+        return true;
+    }
     case ButtonLook::card:
     case ButtonLook::suggested: {
         RECT face = all;
@@ -390,6 +447,12 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
             c.icon(*icon_, x, (all.bottom - iconSize) / 2, iconSize, ink);
             x += iconSize + d(8);
         }
+        if (!badge_.empty()) {
+            const RECT cap{x, all.bottom / 2 - d(10), x + badgeWidth(fonts), all.bottom / 2 + d(10)};
+            c.strokeRound(cap, static_cast<float>(d(4)), t.fieldRing, 1.f);
+            c.text(badge_, cap, fonts.meta, secondary, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+            x = cap.right + d(8);
+        }
         RECT label{x, 0, all.right - d(10), all.bottom};
         if (!hint_.empty()) {
             if (look_ == ButtonLook::pill) {
@@ -413,7 +476,7 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
         }
         const bool plainButton = look_ == ButtonLook::quiet || look_ == ButtonLook::secondary ||
                                  look_ == ButtonLook::danger || (look_ == ButtonLook::primary && hint_.empty());
-        const UINT align = look_ == ButtonLook::chip || (plainButton && !icon_) ? DT_CENTER : DT_LEFT;
+        const UINT align = look_ == ButtonLook::chip || (plainButton && !icon_ && badge_.empty()) ? DT_CENTER : DT_LEFT;
         if (align == DT_CENTER) label.left = icon_ ? x : 0, label.right = all.right - (icon_ ? d(10) : 0);
         c.text(label_, label, text, ink, DT_SINGLELINE | DT_VCENTER | align);
     }

@@ -3,7 +3,7 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 22 December 2026
 
-**Five of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, and Pin and Today on `ui/u6-pin-today`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other four features.**
+**Six of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, and Sort Inbox on `ui/u6-sort-inbox`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other three features.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -21,6 +21,8 @@
 - **Pin:** Ctrl+Alt+P or the row menu keeps a note at the top of its notebook, with a pin and “Pinned” on its row. Pins are reordered among themselves, and stay through a save, a rename, a restart, and Trash and back. The column came with schema v6.
 - **Today:** Ctrl+D, or Today in the sidebar, saves the open note and opens the day's note with the caret at the end. The first use makes the Journal notebook; Settings can choose another.
 - **Ribbons:** a sidebar row that lists the notes with a ribbon, newest first.
+- **Sort Inbox:** one Inbox note at a time, with “2 of 4” and what is next. 1–9 file it, P pins, Del trashes, → skips, N makes a notebook, and Ctrl+Z takes back the last step. The open note is saved first.
+- **Suggested notebook:** the one with the most matches for the note's five rarest words, found on the reader thread. No schema change.
 
 ### U6 exit gate
 
@@ -48,8 +50,13 @@
 - **Pin and Today ([Debug log](out/ui-u6-pin-gcc-debug/evidence/results.log), [Release log](out/ui-u6-pin-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-pin` passed in both; in Debug, `export_ui.py` was also run again after its test fix below. [`tests/ui_pin.py`](tests/ui_pin.py) covers pinning by keyboard from the list and the page, order, restart, Trash, Today, its notebook, a busy library, Quick Note, classic and screenshots in light and dark. `library_test` reads pinned lists at six page sizes. In Release: palette search p95 32.3 ms, note switch p95 48.3 ms, typing to paint p95 6.3 ms, 100 capture cycles at p95 paste 71.7 ms.
 - **The paste figure is the PC, not this change.** It was 56.2 ms for note links. Three [paired runs](out/ui-u6-evidence/pin/paste) gave 71.3 to 90.3 ms for note links and 69.4 to 85.1 for this build.
 
+- **Sort Inbox ([Debug log](out/ui-u6-sort-gcc-debug/evidence/results.log), [Release log](out/ui-u6-sort-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-sort` passed in both. In Debug, one part of `ui_sort.py` was run again after its test fix below. [`tests/ui_sort.py`](tests/ui_sort.py) covers every key, suggestions, undo, the open note with unsaved text, a new notebook, eleven notebooks, a busy library, Quick Note, classic and screenshots in light and dark. `library_test` covers the queue, the card, the suggestion and an undone move. In Release: palette search p95 32.3 ms, note switch p95 46.1 ms, typing to paint p95 6.6 ms, 100 capture cycles at p95 paste 56.0 ms.
+- **On 10,000 notes** (Release, one run, 29 steps, made-up words): the suggestion arrives in 42 ms, 51 at most, off the UI thread. After a note is filed, the next one shows in 19 ms, 22 at most.
+- **A fault found by its test and fixed:** trashing the note that was open behind Sort Inbox gave the keyboard to the hidden page.
+
 ### Runs that did not count
 
+- The first Release run for Sort Inbox stopped in `ui_sort.py`. The test typed before the notebook list's filter had the focus, so Enter took the first notebook. The test now waits for the filter; it passed 3 of 3 on each build, and the full Release run was repeated.
 - The first Release run for Pin and Today stopped in `export_ui.py`. A sheet is shown an instant before it blocks the one below, and the test looked in between. The app takes no input in that instant. The test now waits, and the full Release run was repeated.
 
 - The first Release run for note links stopped in `ui_copy.py`. A list refresh came 72 ms after a save, not the usual 10, and moved the selection off the row the test was about to open. The app keeps the row while the list has focus, which the private station cannot give it, so the test now waits for the refresh. That run also had one note switch of 600 ms. Neither delay came back in 16 repeats and 120 switches, and their cause was not found.
@@ -65,6 +72,7 @@
 - Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
 - Narrator on a pinned row, Today and Ribbons, and those rows in high contrast on a real desktop.
 - The notebook menu in Settings by mouse, and AltGr+P on a keyboard where it types a letter. The code for it has no test, because that needs another keyboard layout.
+- Narrator going through Sort Inbox, that page in high contrast on a real desktop, and its cards and the Sort button by mouse.
 - Narrator on the `[[` list, a link and “Linked from”; links in high contrast on a real desktop and in EPUB readers.
 - How the toast looks in light, dark and high contrast, and Narrator reading it.
 - 150 % and 200 % scaling.

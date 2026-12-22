@@ -288,6 +288,7 @@ void checkPalette() {
     const auto modern = acceleratorKeys(true);
     require(modern.size() == acceleratorKeys().size() + 8, "modern adds eight keys");
     require(shortcutText(lookupCommand(pinCommand)->keys[0]) == L"Ctrl+Alt+P", "Pin shortcut");
+    require(matchCommands(L"triage", normal).front()->id == sortCommand && lookupCommand(sortCommand)->keys[0].key == 0, "Sort Inbox");
     require(shortcutText(lookupCommand(todayCommand)->keys[0]) == L"Ctrl+D", "Today shortcut");
     require(shortcutText(lookupCommand(commandPalette)->keys[0]) == L"Ctrl+Shift+P", "Ctrl+Shift+P still shows the commands");
     require(matchCommands(L"unpin", normal).front()->id == pinCommand && matchCommands(L"journal", normal).front()->id == todayCommand,

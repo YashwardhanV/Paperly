@@ -86,6 +86,7 @@ void LibraryView::create(HWND parent, Panels& model, const Theme& theme, ChromeF
     notes_ = makeList(window_, libraryNotesId, L"Notes");
     more_.create(window_, rowBookMenu, ButtonLook::icon, L"Notebook actions", Icon::more);
     ShowWindow(more_.handle(), SW_SHOWNA);
+    sort_.create(window_, sortCommand, ButtonLook::quiet, L"Sort Inbox", {}, L"Sort");
     settings_.create(window_, settingsCommand, ButtonLook::quiet, L"Settings", Icon::settings, L"Settings", L"Ctrl+,");
     ShowWindow(settings_.handle(), SW_SHOWNA);
     SetWindowSubclass(sidebar_, listProc, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -170,11 +171,19 @@ void LibraryView::layout() {
     else MoveWindow(settings_.handle(), (sideWidth_ - d(36)) / 2, h - d(settingsRow) + d(4), d(36), d(34), TRUE);
     ListView_SetColumnWidth(sidebar_, 0, sideWidth_ - 1);
     MoveWindow(more_.handle(), sideWidth_ + listWidth_ - d(12) - d(30), d(17), d(30), d(30), TRUE);
+    const int sort = sort_.preferredWidth(*fonts_);
+    MoveWindow(sort_.handle(), sideWidth_ + listWidth_ - d(46) - sort, d(17), sort, d(30), TRUE);
     MoveWindow(notes_, sideWidth_, d(headerHeight), listWidth_ - 1, std::max(0, h - d(headerHeight)), TRUE);
     RECT list{};
     GetClientRect(notes_, &list);
     ListView_SetColumnWidth(notes_, 0, std::max<int>(d(100), list.right));
     placeEdit();
+}
+
+// Sort is offered in Inbox while it holds something.
+void LibraryView::showSort() {
+    const bool shown = !aside_ && model_->place() == 1 && count(1) > 0;
+    if (shown != shownStyle(sort_.handle())) ShowWindow(sort_.handle(), shown ? SW_SHOWNA : SW_HIDE);
 }
 
 void LibraryView::paint(HDC dc) {
@@ -240,7 +249,7 @@ void LibraryView::rebuildSidebar() {
     ListView_SetItemCountEx(sidebar_, static_cast<int>(sides_.size()), LVSICF_NOSCROLL);
     int selected = -1;
     for (int i = 0; i < static_cast<int>(sides_.size()); ++i) {
-        if (aside_ == reviewCommand ? sides_[i].kind == Place::review :
+        if (aside_ == reviewCommand ? sides_[i].kind == Place::review : aside_ == sortCommand ? sides_[i].kind == Place::inbox :
             sides_[i].kind != Place::header && sides_[i].id == model_->place()) selected = i;
     }
     const int focused = ListView_GetNextItem(sidebar_, -1, LVNI_FOCUSED);
@@ -253,6 +262,7 @@ void LibraryView::rebuildSidebar() {
                               LVIS_SELECTED | (keepFocus ? 0 : LVIS_FOCUSED));
     }
     updating_ = false;
+    showSort();
     InvalidateRect(sidebar_, nullptr, FALSE);
 }
 
@@ -674,6 +684,7 @@ void LibraryView::menuFor(const Side& side, POINT at) {
         AppendMenuW(menu, MF_STRING, createBook, L"&New notebook…");
     } else {
         AppendMenuW(menu, MF_STRING, newPage, L"&New note here\tCtrl+Shift+N");
+        if (side.kind == Place::inbox) AppendMenuW(menu, MF_STRING | (count(1) ? 0u : MF_GRAYED), sortCommand, L"&Sort Inbox");
     }
     const auto chosen = static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, 0, parent_, nullptr));
     DestroyMenu(menu);
@@ -721,10 +732,10 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
     }
     case WM_SIZE: layout(); return 0;
     case WM_CTLCOLORBTN:
-        return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lParam) == more_.handle() ? surface_ : mica_);
+        return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lParam) == more_.handle() || reinterpret_cast<HWND>(lParam) == sort_.handle() ? surface_ : mica_);
     case WM_DRAWITEM: {
         const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
-        if (!newNote_.draw(item, *theme_, *fonts_) && !settings_.draw(item, *theme_, *fonts_)) more_.draw(item, *theme_, *fonts_);
+        if (!newNote_.draw(item, *theme_, *fonts_) && !sort_.draw(item, *theme_, *fonts_) && !settings_.draw(item, *theme_, *fonts_)) more_.draw(item, *theme_, *fonts_);
         return TRUE;
     }
     case WM_COMMAND:
@@ -829,6 +840,8 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 if (kind == Place::header) host_.command(createBook);
                 else if (kind == Place::today) host_.command(todayCommand);
                 else if (kind == Place::review) host_.review(true);
+                // Inbox is the chosen row while it is being sorted: a click goes back to its list.
+                else if (kind == Place::inbox && aside_ == sortCommand) host_.command(sortCommand);
             } else {
                 model_->choose(item.iItem);
                 host_.command(openHit);

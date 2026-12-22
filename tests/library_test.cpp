@@ -408,6 +408,71 @@ void pinsAndToday(const fs::path& path) {
     check(!findToday(path,0,"Journal",dated.manualTitle).note,"a note in Trash is not opened");
 }
 
+void sortInbox(const fs::path& path) {
+    Store store(path);
+    const auto java = store.organize(0,{Mutation::create,0,"Java"}), biology = store.organize(0,{Mutation::create,0,"Biology"});
+    int batch{};
+    const auto add = [&](const std::string& body, NoteId book) {
+        const auto name = "s" + std::to_string(++batch);
+        const auto saved = store.save(Note{0,0,name,body,body.substr(0,body.find('\n'))},name);
+        if (book != 1) store.organize(saved.id,{Mutation::move,book});
+        return saved.id;
+    };
+    const auto suggest = [&](NoteId note) {
+        LibraryQuery q;
+        q.suggestFor = note;
+        const auto page = browse(path,q);
+        check(page.hits.empty(),"a suggestion lists no notes");
+        return page.suggested;
+    };
+    add("Generics\nWildcards and type parameters\n",java);
+    add("Streams\nLambdas filter and reduce\n",java);
+    const auto cell = add("Cells\nThe nucleus holds the genome\n",biology);
+    const auto first = add("Wildcards\nHow do type parameters work?\n",1);
+    const auto second = add("Quiz\nNUCLEUS on Monday\n",1);
+    const auto third = add("Bread\nmilk \"AND\" OR NOT NEAR(\n",1);
+    // The queue is Inbox in its order, pins first.
+    auto queue = inboxQueue(path);
+    check(queue.notes.size() == 3 && queue.notes[0].note == first && queue.notes[2].title == "Bread" && queue.books.size() == 3,
+          "the queue");
+    store.organize(third,{Mutation::pin,1});
+    check(inboxQueue(path).notes[0].note == third,"a pinned note is first");
+    store.organize(third,{Mutation::unpin,1});
+    // Suggestions: similar words, any case; nothing alike, a word every note has, Inbox and Trash say nothing.
+    check(suggest(first) == java && suggest(second) == biology && suggest(third) == 0,"suggested notebooks");
+    store.trash(cell,true);
+    check(suggest(second) == 0,"a note in Trash suggests nothing");
+    store.trash(cell,false);
+    for (int i = 0; i < 210; ++i) add("Log\nmonday\n",java);
+    check(suggest(second) == biology,"a word found everywhere is not rare");
+    check(suggest(987654) == 0,"no such note");
+    // The card leaves out the line its title came from, unless the note has a name of its own.
+    auto card = inboxCard(path,first);
+    check(card.found && !card.pinned && !card.more && card.title == "Wildcards" && card.text == u"How do type parameters work?","the card");
+    store.organize(first,{Mutation::renameNote,0,"Named"});
+    card = inboxCard(path,first);
+    check(card.title == "Named" && card.text == u"Wildcards\nHow do type parameters work?","a named card");
+    const auto large = add("Large\n" + std::string(30000,'x') + "\n",1);
+    card = inboxCard(path,large);
+    check(card.more && card.text.size() == 20000,"a long note is cut");
+    store.trash(large,true);
+    check(!inboxCard(path,large).found,"a note in Trash has no card");
+    // Undoing a move returns the note to its place, whatever moved since.
+    queue = inboxQueue(path);
+    const auto revision = store.load(first).value().revision;
+    store.organize(first,{Mutation::move,java});
+    check(!inboxCard(path,first).found && inboxQueue(path).notes[0].note == second,"a filed note leaves the queue");
+    LibraryChange back{Mutation::move,1};
+    back.position = queue.notes[0].position;
+    store.organize(first,back);
+    check(inboxQueue(path).notes[0].note == first && inboxQueue(path).notes[0].position == queue.notes[0].position &&
+          store.load(first).value().revision == revision,"undo returns the note to its place");
+    store.trash(first,true);
+    bool refused = false;
+    try { store.organize(first,back); } catch (const StoreError&) { refused = true; }
+    check(refused,"a note in Trash is not moved back");
+}
+
 int main() {
     const auto path = fs::temp_directory_path()/("paperly-library-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -418,6 +483,7 @@ int main() {
         settingsAndInfo(path/"settings");
         noteLinks(path/"links");
         pinsAndToday(path/"pins");
+        sortInbox(path/"sort");
         fs::remove_all(path);
         std::cout << "Library navigation, annotations, search, paging, notebook paper and note facts passed\n";
     } catch (const std::exception& e) {

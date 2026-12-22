@@ -18,8 +18,9 @@
 namespace paperly {
 constexpr UINT readerMessage = WM_APP + 21;  // wParam: channel. lParam: serial.
 
-enum class Channel : unsigned char { list, palette };
-constexpr std::size_t channelCount = 2;
+// links: the title search behind [[. backlinks: what links to the open note, and where its links lead.
+enum class Channel : unsigned char { list, palette, links, backlinks };
+constexpr std::size_t channelCount = 4;
 
 struct ReaderResult {
     std::optional<Page> page;  // Empty when the query failed.

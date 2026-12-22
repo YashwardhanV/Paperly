@@ -133,6 +133,7 @@ struct Pages {
             if(span.kind==SpanKind::emphasis) a=pango_attr_style_new(PANGO_STYLE_ITALIC);
             if(span.kind==SpanKind::highlight) a=s.dark?pango_attr_background_new(29000,21000,2000):
                                                        pango_attr_background_new(65535,61000,37000);
+            if(span.kind==SpanKind::link) a=pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
             if(!a) continue;
             a->start_index=static_cast<guint>(prefix.size()+span.start);
             a->end_index=static_cast<guint>(prefix.size()+span.end);
@@ -168,6 +169,30 @@ struct Pages {
                 }
                 cairo_move_to(cr,left,y+base);
                 pango_cairo_show_layout_line(cr,run);
+                for(std::size_t i=0;i<b.chapters.size();++i) {
+                    if(b.spans[i].kind!=SpanKind::link || !b.chapters[i]) continue;
+                    const int from=std::max(static_cast<int>(prefix.size())+b.spans[i].start,run->start_index);
+                    const int to=std::min(static_cast<int>(prefix.size())+b.spans[i].end,run->start_index+run->length);
+                    if(from>=to) continue;
+                    int* ranges{};
+                    int count{};
+                    pango_layout_line_get_x_ranges(run,from,to,&ranges,&count);
+                    for(int k=0;k<count;++k) {
+                        // In whole thousandths: Cairo reads numbers in the C locale.
+                        const auto number=[](double value){
+                            const auto n=std::llround(value*1000);
+                            const auto part=std::to_string(n%1000);
+                            return std::to_string(n/1000)+"."+std::string(3-part.size(),'0')+part;
+                        };
+                        const double x=side+inset+ranges[2*k]/double(PANGO_SCALE);
+                        const double wide=(ranges[2*k+1]-ranges[2*k])/double(PANGO_SCALE);
+                        const auto place="dest='chapter"+std::to_string(b.chapters[i])+"' rect=["+number(x)+" "+number(y)+" "+
+                            number(wide)+" "+number(line)+"]";
+                        cairo_tag_begin(cr,CAIRO_TAG_LINK,place.c_str());
+                        cairo_tag_end(cr,CAIRO_TAG_LINK);
+                    }
+                    g_free(ranges);
+                }
             }
             y+=line;
             pango_layout_iter_next_line(it);

@@ -68,8 +68,9 @@ void Reader::run() {
                 return false;
             });
             if (stopping_) return;
-            // The palette answers typing, so it goes first.
-            for (std::size_t i : {static_cast<std::size_t>(Channel::palette), static_cast<std::size_t>(Channel::list)}) {
+            // What answers typing goes first.
+            for (const auto next : {Channel::palette, Channel::links, Channel::list, Channel::backlinks}) {
+                const auto i = static_cast<std::size_t>(next);
                 auto& slot = slots_[i];
                 if (!slot.pending) continue;
                 channel = i;

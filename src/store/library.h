@@ -41,6 +41,9 @@ struct LibraryQuery {
     bool counts{};
     // Rows per title listing page; 0 keeps the default of 50. At most 1000.
     unsigned limit{};
+    // U6: the notes that link to this note as hits, latest activity first and 50 at most, and
+    // the notes it links to as Page targets. Nothing else is read.
+    NoteId linksOf{};
 };
 struct Hit {
     NoteId note{}, notebook{};
@@ -58,6 +61,13 @@ struct Hit {
     std::string edited{};
     int ribbons{}, questions{};
 };
+// A note that a link leads to (U6). gone: it was deleted forever.
+struct LinkTarget {
+    NoteId id{};
+    std::string title{};
+    bool trashed{}, gone{};
+    bool operator==(const LinkTarget&) const = default;
+};
 struct Page {
     std::vector<Notebook> books;
     std::vector<Hit> hits;
@@ -66,6 +76,7 @@ struct Page {
     std::vector<std::pair<NoteId,int>> counts;
     int trashed{}, total{};
     int due{};  // Questions due for review (U5).
+    std::vector<LinkTarget> targets;
 };
 // Note info (U4): when a note was first and last saved, and how many versions it keeps.
 struct NoteFacts {
@@ -76,6 +87,9 @@ NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note);
 // One note as last saved, read without the writer (U6: copying a note from its row). Nothing
 // when it is gone or in Trash.
 std::optional<Note> readNote(const std::filesystem::path& directory, NoteId note);
+
+// Where a link leads now.
+LinkTarget linkTarget(const std::filesystem::path& directory, NoteId note);
 
 using Progress = std::function<void(int scanned, int found)>;
 Page browse(const std::filesystem::path& directory, const LibraryQuery& query,

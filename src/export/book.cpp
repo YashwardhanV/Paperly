@@ -64,7 +64,7 @@ void Book::chapterBlocks(const Chapter& chapter,const std::string& title,const s
 
 void Book::blocks(int chapter,const std::function<void(const Block&)>& emit) {
     Statement b(db_.get(),"SELECT seq,role,alignment,depth,body FROM paragraphs WHERE chapter=? ORDER BY seq");
-    Statement spans(db_.get(),"SELECT seq,start,stop,kind FROM runs WHERE chapter=? ORDER BY seq,start");
+    Statement spans(db_.get(),"SELECT seq,start,stop,kind,target,name FROM runs WHERE chapter=? ORDER BY seq,start");
     Statement marks(db_.get(),"SELECT seq,label FROM questions WHERE chapter=? AND seq>0 ORDER BY seq,rowid");
     for(auto stmt:{&b,&spans,&marks}) stmt->bind(1,chapter);
     bool span=spans.next(), mark=settings.questions && marks.next();
@@ -83,9 +83,11 @@ void Book::blocks(int chapter,const std::function<void(const Block&)>& emit) {
                  static_cast<int>(b.number(3))),b.string(4),{}};
         while(span && spans.number(0)==bl.number) {
             require(spans.number(1)>=0 && spans.number(2)>spans.number(1) &&
-                    spans.number(2)<=static_cast<int64_t>(bl.text.size()) && spans.number(3)>=0 && spans.number(3)<=3);
+                    spans.number(2)<=static_cast<int64_t>(bl.text.size()) && spans.number(3)>=0 && spans.number(3)<=3 &&
+                    spans.number(4)>=0 && spans.number(4)<=static_cast<int64_t>(chapters.size()) && spans.string(5).size()<=4096);
             bl.spans.push_back({static_cast<int>(spans.number(1)),static_cast<int>(spans.number(2)),
-                                static_cast<SpanKind>(spans.number(3)),{}});
+                                static_cast<SpanKind>(spans.number(3)),spans.string(5)});
+            bl.chapters.push_back(static_cast<int>(spans.number(4)));
             span=spans.next();
         }
         emit(bl);

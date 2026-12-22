@@ -13,7 +13,9 @@ struct Surface {
     bool dark{}, contrast{}, substituted{};
     int zoom{100};
     COLORREF ink{}, paper{}, rule{}, code{}, highlight{};
-    COLORREF secondary{}, accent{}, onAccent{};     // Done tasks, and the box of a done task.
+    COLORREF secondary{}, accent{}, onAccent{};     // Done tasks, the box of a done task, and links.
+    // Links whose note is in Trash or gone, as span values: struck through (U6).
+    std::vector<std::string> lost{};
 
     void resolve(const Appearance& value, const Theme& theme);
     // Classic colours for a light, dark or high-contrast page.

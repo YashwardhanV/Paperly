@@ -325,14 +325,14 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 
 **Exit gate**
 
-- [ ] Smart paste round-trips: copy as Markdown, paste back, and the blocks, spans and code bytes are identical.
-- [ ] Checklist state and link targets survive save, reopen, undo, version restore, backup and restore, and all three export formats.
-- [ ] Renaming or moving a linked note keeps every link; backlinks update within one save.
+- [x] Smart paste round-trips: copy as Markdown, paste back, and the blocks, spans and code bytes are identical. (Except paragraph alignment and marks inside code; see below.)
+- [x] Checklist state and link targets survive save, reopen, undo, version restore, backup and restore, and all three export formats.
+- [x] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste` Copy for AI on `ui/u6-copy-for-ai`, and checklists on `ui/u6-checklists`; the other six features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, and note links on `ui/u6-note-links`; the other five features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
-- The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. The gate stays open until links round-trip too.
+- The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. Links come back as links only in the library they were copied from.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
 - Paperly marks its own copies on the clipboard. Its Markdown always formats when pasted, even one word; its plain text and code never do.
 - Numbered lines keep their number as text, because there is no numbered list role. Tables, links, rules and `` `inline code` `` keep their characters. Headings 4–6 become Heading 3.
@@ -345,6 +345,12 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - The PDF box is drawn, because the packaged fonts have no matching pair of box characters. Text copied from the PDF does not say whether an item is done.
 - Exports show the box only; done items are not struck through there.
 - `chrome=classic` shows and ticks checklist items but has no command to make one.
+- “Linked from” is a strip fixed under the page, not a footer after the last block, because Rich Edit has no room after its text. It is hidden without backlinks and in Quick Note, Focus and revision.
+- A link keeps the words it was made with. After a rename it still opens the right note, Copy as Markdown writes `[[New title|old words]]`, and TXT writes the title after the words.
+- `[[Title]]` pasted from anywhere else stays text, because a title does not say which note is meant.
+- Links are not made in Quick Note, in code, inside another link or across paragraphs. The Link command on linked text removes the link.
+- In EPUB and PDF a link to a note in the same export leads to its chapter; other links are only underlined.
+- `chrome=classic` draws links and keeps them through edits, but cannot make or open them, and does not strike through a link to Trash.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

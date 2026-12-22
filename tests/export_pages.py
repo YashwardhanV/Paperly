@@ -18,7 +18,7 @@ def create_fixture(path, letter, dark):
           CREATE TABLE options(version,format,questions,lf,letter,dark,ruled,handwriting,notebook,title,author,locale,id);
           CREATE TABLE chapters(seq,id,rev,title,appearance);
           CREATE TABLE paragraphs(chapter,seq,block,role,alignment,depth,body);
-          CREATE TABLE runs(chapter,seq,start,stop,kind);
+          CREATE TABLE runs(chapter,seq,start,stop,kind,target,name);
           CREATE TABLE questions(chapter,seq,offset,label);
         """)
         db.execute("INSERT INTO options VALUES(1,1,1,0,?,?,1,?,1,'Across pages','Paperly','en-IN',?)",
@@ -32,7 +32,11 @@ def create_fixture(path, letter, dark):
                           (4,1,"Second item"),(5,0,"A short quote"),(6,0,"return values[index];"),
                           (6,0,"x"*2400),(2,0,"Next heading"),(0,0,"Body text. "*95)]
                 db.execute("INSERT INTO questions VALUES(1,2,2,'Which example?')")
-                db.execute("INSERT INTO runs VALUES(1,2,0,9,2)")
+                db.execute("INSERT INTO runs VALUES(1,2,0,9,2,0,'')")
+                # Links: to a chapter of this book, across a line break, and to a note outside it.
+                db.execute("INSERT INTO runs VALUES(1,2,4,14,3,20,'Heading 20')")
+                db.execute("INSERT INTO runs VALUES(1,9,0,180,3,3,'Heading 03')")
+                db.execute("INSERT INTO runs VALUES(1,5,2,7,3,0,'Elsewhere')")
             if n==2:
                 lines += [(7,0,"Open task that is long enough to wrap onto a second line. "*3),
                           (8,1,"Done task"),(7,0,"שלום עולם")]
@@ -51,6 +55,11 @@ def verify(exe,output,letter,dark):
         assert len(toc)==26 and toc[0][2]==3
         links=[item["page"] for page in (doc[0],doc[1]) for item in page.get_links()]
         assert links==[item[2]-1 for item in toc]==[item.get_dest().get_index() for item in other.get_toc()]
+        inner=[(item["page"],item["from"]) for j in range(2,toc[1][2]-1) for item in doc[j].get_links()]
+        # Two areas each: one where the italic ends inside the link, one for each line of the other.
+        assert [n for n,_ in inner]==[toc[19][2]-1]*2+[toc[2][2]-1]*2, inner
+        first=inner[0][1]|inner[1][1]
+        assert doc[2].get_textbox(first+(-1,-1,1,1)).strip()=="quick grey", doc[2].get_textbox(first)
         for _,title,number in toc:
             assert doc[number-1].get_text().count(title)==1
         body=[doc[j] for j in range(2,toc[1][2]-1)]

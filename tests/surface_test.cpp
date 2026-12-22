@@ -201,6 +201,22 @@ void verify(HWND editor) {
     DeleteDC(dc);
 }
 
+void links(HWND editor) {
+    Surface surface;
+    surface.resolve({Face::reading, Ink::automatic, false, true}, false, false);
+    surface.lost = {"9"};
+    EditorDocument doc;
+    doc.reset(u"live dead", {}, {{0, 4, SpanKind::link, "7"}, {5, 9, SpanKind::link, "9"}}, {{}});
+    surface.prepare(editor);
+    SetWindowTextW(editor, L"live dead");
+    surface.project(editor, doc, 0, SIZE_MAX, true);
+    const auto live = at(editor, 1), dead = at(editor, 6), plain = at(editor, 4);
+    require(live.crTextColor == surface.accent && (live.dwEffects & CFE_UNDERLINE) && !(live.dwEffects & CFE_STRIKEOUT),
+            "A link is not accent and underlined");
+    require(dead.crTextColor == surface.secondary && (dead.dwEffects & CFE_STRIKEOUT), "A link to a lost note is not struck through");
+    require(plain.crTextColor == surface.ink && !(plain.dwEffects & (CFE_UNDERLINE | CFE_STRIKEOUT)), "Text beside a link changed");
+}
+
 void tasks(HWND editor) {
     Surface surface;
     surface.resolve({Face::reading, Ink::automatic, false, true}, false, false);
@@ -271,6 +287,7 @@ int main() {
         require(editor != nullptr, "Could not create Rich Edit");
         checkLibraryPaths();
         verify(editor);
+        links(editor);
         tasks(editor);
         proofs(editor, environment(L"PAPERLY_PROOF_DIRECTORY"));
         checkName(editor);

@@ -134,26 +134,41 @@ std::wstring readClipboard(HWND owner) {
 }
 
 namespace {
+// What the private format holds, followed by count note ids.
+struct MarkHeader {
+    unsigned source{}, count{};
+    std::uint64_t library{};
+};
+
 UINT sourceFormat() {
     static const UINT format = RegisterClipboardFormatW(L"Paperly.TextSource");
     return format;
 }
 }
 
-ClipboardSource clipboardSource(HWND owner) {
+ClipboardMark clipboardMark(HWND owner) {
     const auto format = sourceFormat();
-    if (!format || !IsClipboardFormatAvailable(format) || !OpenClipboard(owner)) return ClipboardSource::other;
+    if (!format || !IsClipboardFormatAvailable(format) || !OpenClipboard(owner)) return {};
     struct CloseClipboardOnExit { ~CloseClipboardOnExit() { CloseClipboard(); } } close;
     const auto data = GetClipboardData(format);
-    if (!data || GlobalSize(data) < sizeof(unsigned)) return ClipboardSource::other;
-    const auto* value = static_cast<const unsigned*>(GlobalLock(data));
-    if (!value) return ClipboardSource::other;
-    const auto source = *value;
+    const auto size = data ? GlobalSize(data) : 0;
+    if (size < sizeof(MarkHeader)) return {};
+    const auto* bytes = static_cast<const char*>(GlobalLock(data));
+    if (!bytes) return {};
+    MarkHeader header;
+    std::memcpy(&header, bytes, sizeof(header));
+    ClipboardMark mark;
+    mark.source = header.source == 1 ? ClipboardSource::text : header.source == 2 ? ClipboardSource::markdown : ClipboardSource::other;
+    mark.library = header.library;
+    if (header.count && header.count <= (size - sizeof(header)) / sizeof(std::int64_t)) {
+        mark.links.resize(header.count);
+        std::memcpy(mark.links.data(), bytes + sizeof(header), header.count * sizeof(std::int64_t));
+    }
     GlobalUnlock(data);
-    return source == 1 ? ClipboardSource::text : source == 2 ? ClipboardSource::markdown : ClipboardSource::other;
+    return mark;
 }
 
-bool writeClipboard(HWND owner, std::wstring_view value, ClipboardSource source) {
+bool writeClipboard(HWND owner, std::wstring_view value, const ClipboardMark& mark) {
     if (!OpenClipboard(owner)) return false;
     struct CloseClipboardOnExit { ~CloseClipboardOnExit() { CloseClipboard(); } } close;
     const auto text = windowsLines(value);
@@ -165,13 +180,16 @@ bool writeClipboard(HWND owner, std::wstring_view value, ClipboardSource source)
         GlobalUnlock(data);
         if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data)) {
             // Only a hint: the copy stands without it.
-            if (HGLOBAL mark = GlobalAlloc(GMEM_MOVEABLE, sizeof(unsigned))) {
-                auto* origin = static_cast<unsigned*>(GlobalLock(mark));
+            const auto ids = mark.links.size() * sizeof(std::int64_t);
+            if (HGLOBAL hint = GlobalAlloc(GMEM_MOVEABLE, sizeof(MarkHeader) + ids)) {
+                auto* origin = static_cast<char*>(GlobalLock(hint));
                 if (origin) {
-                    *origin = static_cast<unsigned>(source);
-                    GlobalUnlock(mark);
+                    const MarkHeader header{static_cast<unsigned>(mark.source), static_cast<unsigned>(mark.links.size()), mark.library};
+                    std::memcpy(origin, &header, sizeof(header));
+                    if (ids) std::memcpy(origin + sizeof(header), mark.links.data(), ids);
+                    GlobalUnlock(hint);
                 }
-                if (!origin || !sourceFormat() || !SetClipboardData(sourceFormat(), mark)) GlobalFree(mark);
+                if (!origin || !sourceFormat() || !SetClipboardData(sourceFormat(), hint)) GlobalFree(hint);
             }
             return true;
         }

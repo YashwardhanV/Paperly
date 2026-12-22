@@ -23,6 +23,7 @@
 #include "markdown.h"
 #include "shortcuts.h"
 #include "slash.h"
+#include "links_view.h"
 #include "sheet.h"
 #include "popovers.h"
 #include "export_sheet.h"
@@ -43,9 +44,11 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <memory>
 
 namespace paperly {
@@ -333,6 +336,12 @@ private:
                     return 0;
                 }
                 if (message == WM_LBUTTONDBLCLK) break;
+                if (self.modern() && (wParam & MK_CONTROL) && !(wParam & MK_SHIFT))
+                    if (const auto* link = self.linkUnder({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)})) {
+                        self.boxPressed_ = true;
+                        self.openLink(link->value);
+                        return 0;
+                    }
                 self.inlineMask_ = 0;
                 self.document_.breakTyping();
                 break;
@@ -341,7 +350,8 @@ private:
                     POINT at{};
                     GetCursorPos(&at);
                     ScreenToClient(window, &at);
-                    if (self.surface_.taskAt(window, self.document_, at)) {
+                    if (self.surface_.taskAt(window, self.document_, at) ||
+                        (self.modern() && GetKeyState(VK_CONTROL) < 0 && self.linkUnder(at))) {
                         SetCursor(LoadCursorW(nullptr, IDC_HAND));
                         return TRUE;
                     }
@@ -373,6 +383,14 @@ private:
                     // The Enter already translated into a WM_CHAR must not add a line.
                     self.swallowChar_ = VK_RETURN;
                     return 0;
+                }
+                if (wParam == VK_RETURN && self.modern() && self.editable_ && !self.composing_ && GetKeyState(VK_SHIFT) >= 0) {
+                    const auto range = self.selection();
+                    if (const auto* link = range.start == range.end ? self.document_.linkAt(range) : nullptr) {
+                        self.swallowChar_ = VK_RETURN;
+                        self.openLink(link->value);
+                        return 0;
+                    }
                 }
                 if (wParam >= VK_PRIOR && wParam <= VK_DOWN) {
                     self.inlineMask_ = 0;
@@ -783,6 +801,7 @@ private:
             state.inTask = style.role == Role::task;
             const auto range = selection();
             state.selection = range.start != range.end;
+            state.inLink = linked(range);
         }
         return state;
     }
@@ -997,6 +1016,8 @@ private:
         formatBar_.restyle();
         bubble_.restyle();
         slash_.restyle();
+        linkMenu_.restyle();
+        backlinks_.restyle(surface_.paper);
         chipCanvas_.release();
         for (const auto& chip : codeChips_) InvalidateRect(chip.button, nullptr, FALSE);
         for (UINT id = firstMarker; id < firstMarker + 128; ++id)
@@ -1194,6 +1215,8 @@ private:
         }
         case readerMessage:
             if (wParam == static_cast<WPARAM>(Channel::palette)) palette_.receive(static_cast<std::uint64_t>(lParam));
+            else if (wParam == static_cast<WPARAM>(Channel::links)) linkRowsReady(static_cast<std::uint64_t>(lParam));
+            else if (wParam == static_cast<WPARAM>(Channel::backlinks)) linksReady(static_cast<std::uint64_t>(lParam));
             return 0;
         case pageMessage:
             if (panels_.receive()) {
@@ -1349,7 +1372,12 @@ private:
         if (findBar_.visible()) findBar_.place(left, headerBottom, column);
         const int top = headerBottom + findBar_.height();
         const int footer = height - dockHeight - dip(focus_ && !errorButtons_ ? 4 : errorButtons_ && compact ? 84 : 44);
-        MoveWindow(editor_, margin, top, std::max(0, right - margin), std::max(0, footer - top - dip(4)), TRUE);
+        // Rich Edit has no room after its last line, so what links here sits right under the page.
+        const bool backlinks = backlinks_.any() && normal && plain && footer - top > dip(200);
+        const int strip = backlinks ? dip(backlinksHeight) : 0;
+        MoveWindow(editor_, margin, top, std::max(0, right - margin), std::max(0, footer - top - dip(4) - strip), TRUE);
+        if (backlinks) backlinks_.place(margin, footer - strip, std::max(0, right - margin));
+        else backlinks_.hide();
         const int errorSpace = errorButtons_ && !compact ? dip(182) : 0;
         MoveWindow(status_, margin, footer, std::max(0, right - margin - errorSpace), dip(42), TRUE);
         const int retryWidth = retryLook_.preferredWidth(chromeFonts_), copyWidth = copyLook_.preferredWidth(chromeFonts_);
@@ -1382,6 +1410,13 @@ private:
         if (revision_ && revisionKey(message)) return true;
         if (study_.keyboard(message)) return true;
         if (message.message != WM_KEYDOWN) return false;
+        if (backlinks_.hasFocus()) {
+            if (message.wParam == VK_ESCAPE) {
+                SetFocus(editor_);
+                return true;
+            }
+            if (backlinks_.keyboard(message)) return true;
+        }
         const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
         if (message.hwnd == editor_ && popupKey(message.wParam)) return true;
         if (formatBar_.owns(message.hwnd)) return formatBar_.keyboard(message);
@@ -1521,7 +1556,7 @@ private:
             return true;
         case autoformatCommand:
             autoformat_ = !autoformat_;
-            if (!autoformat_) closeSlash();
+            if (!autoformat_) closePopups();
             updateMenus();
             status(autoformat_ ? L"Format as you type is on" : L"Format as you type is off");
             return true;
@@ -1540,6 +1575,15 @@ private:
         case pastePlain: paste(PasteAs::plain); return true;
         case copyCodeCommand: copyCodeAtCaret(); return true;
         case toggleTaskCommand: toggleTask(); return true;
+        case linkCommand: linkSelection(); return true;
+        case unlinkCommand: unlink(); return true;
+        case openLinkCommand:
+            for (const auto& span : document_.spans())
+                if (touches(span, selection())) {
+                    openLink(std::string(span.value));
+                    break;
+                }
+            return true;
         case dateCommand: insertDate(); return true;
         case noteInfoCommand: command(sourceCommand); return true;
         case exportShowCommand:
@@ -1639,10 +1683,12 @@ private:
         }
         if (formatBar_.created() && shownStyle(formatBar_.handle()) && shownStyle(editor_)) areas.push_back(formatBar_.toolbar());
         if (shownStyle(editor_) && !revision_) areas.push_back(editor_);
+        if (backlinks_.handle() && shownStyle(backlinks_.handle())) areas.push_back(backlinks_.target());
         if (reviewOpen_) areas.push_back(review_.handle());
         if (study_.created() && shownStyle(study_.handle())) areas.push_back(study_.target());
         if (areas.empty()) return;
-        const auto focus = study_.hasFocus() ? study_.target() : reviewOpen_ && review_.hasFocus() ? review_.handle() : GetFocus();
+        const auto focus = study_.hasFocus() ? study_.target() : reviewOpen_ && review_.hasFocus() ? review_.handle() :
+                           backlinks_.hasFocus() ? backlinks_.target() : GetFocus();
         auto i = static_cast<std::size_t>(std::ranges::find(areas, focus) - areas.begin());
         if (i == areas.size()) {
             const auto editor = std::ranges::find(areas, editor_);
@@ -2225,7 +2271,7 @@ private:
         case panelClose: endRevision(); return true;
         case undoCommand: case redoCommand: case cutCommand: case copyCommand: case pasteCommand: case pasteCode:
         case pastePlain: case ribbon: case question: case dateCommand: case copyMarkdown: case copyForAi:
-        case copyCodeCommand: case toggleTaskCommand:
+        case copyCodeCommand: case toggleTaskCommand: case linkCommand: case unlinkCommand: case openLinkCommand:
             status(L"End revision to work on the page.");
             return true;
         case saveCommand: case retryCommand: case copyFileCommand: case exitCommand: case zoomIn: case zoomOut: case zoomReset:
@@ -3345,14 +3391,19 @@ private:
 
     // The formatted form of a paste, when it has one. chrome=new only, never in code, and never
     // with Format as you type off.
-    std::optional<Formatted> smartPaste(const std::wstring& text, ClipboardSource source) const {
-        if (!modern() || !autoformat_ || source == ClipboardSource::text || document_.styles().empty()) return {};
+    std::optional<Formatted> smartPaste(const std::wstring& text, const ClipboardMark& mark) const {
+        if (!modern() || !autoformat_ || mark.source == ClipboardSource::text || document_.styles().empty()) return {};
         const auto range = selection();
         if (document_.styles()[document_.blockAt(range.start)].role == Role::code) return {};
         const auto value = codeUnits(text);
-        const bool own = source == ClipboardSource::markdown;
+        const bool own = mark.source == ClipboardSource::markdown;
         if (!own && !markdownStructure(value)) return {};
-        auto formatted = fromMarkdown(value, own);
+        // Links come back only from Paperly's own copy, and only in the library it was made in.
+        std::size_t next{};
+        LinkResolver resolve;
+        if (own && !mark.links.empty() && mark.library == libraryMark())
+            resolve = [&](std::u16string_view) { return next < mark.links.size() ? std::to_string(mark.links[next++]) : std::string(); };
+        auto formatted = fromMarkdown(value, own, resolve);
         const bool plain = formatted.text == value && formatted.spans.empty() &&
                            std::ranges::all_of(formatted.styles, [](const BlockStyle& s) { return s == BlockStyle{}; });
         // An empty code fence would paste nothing at all.
@@ -3369,12 +3420,12 @@ private:
         }
         const auto text = readClipboard(window_);
         if (text.empty()) return;
-        const auto source = as == PasteAs::smart ? clipboardSource(window_) : ClipboardSource::text;
+        const auto mark = as == PasteAs::smart ? clipboardMark(window_) : ClipboardMark{ClipboardSource::text};
         if (session_.pending() == Action::quick && !quick_) {
             auto combined = waitingInput_ + text;
             if (fitsNote(combined)) {
                 // Only a paste that is the whole queue can be formatted later.
-                waitingSource_ = waitingInput_.empty() ? source : ClipboardSource::text;
+                waitingMark_ = waitingInput_.empty() ? mark : ClipboardMark{ClipboardSource::text};
                 waitingSize_ = combined.size();
                 waitingInput_ = std::move(combined);
                 waitingPaste_ = true;
@@ -3398,18 +3449,18 @@ private:
             return;
         }
         if (!document_.canRetain(range)) {
-            requestCheckpoint(range, [this, text, code, source, after = std::move(after)] {
-                pasteText(text, after, code, source);
+            requestCheckpoint(range, [this, text, code, mark, after = std::move(after)] {
+                pasteText(text, after, code, mark);
                 recordPaste();
             });
             return;
         }
-        pasteText(text, after, code, source);
+        pasteText(text, after, code, mark);
         recordPaste();
     }
 
-    void pasteText(const std::wstring& text, const std::wstring& next, bool code, ClipboardSource source) {
-        if (!code) if (const auto formatted = smartPaste(text, source)) if (insertFormatted(text, *formatted)) return;
+    void pasteText(const std::wstring& text, const std::wstring& next, bool code, const ClipboardMark& mark) {
+        if (!code) if (const auto formatted = smartPaste(text, mark)) if (insertFormatted(text, *formatted)) return;
         insert(text, next, code);
     }
 
@@ -3729,6 +3780,12 @@ private:
         if (!saving) failedWork_.reset();
         errorActions(false);
         switch (result.operation) {
+        case Operation::save: case Operation::organize: case Operation::trash: case Operation::reinstate:
+        case Operation::purge: case Operation::emptyTrash: linksStale_ = true; break;
+        case Operation::restoreLibrary: surface_.lost.clear(); break;
+        default: break;
+        }
+        switch (result.operation) {
         case Operation::organize: {
             if (targeted) {
                 // A row action on a note other than the open one: the editor keeps its note.
@@ -3883,6 +3940,7 @@ private:
             load(0);
             return;
         }
+        if (std::exchange(linksStale_, false)) refreshLinks();
         if (working_) return;
         if (reviewWaiting_ && !session_.dirty()) startReview();
         if (session_.needsFlush()) flush();
@@ -3939,6 +3997,7 @@ private:
             hoverBlock_ = SIZE_MAX;
             refreshFormat(true);
             queueCode(true);
+            refreshLinks();
         }
         status(note ? savedStatus() : L"New note · Inbox");
     }
@@ -4037,7 +4096,7 @@ private:
             if (!waitingInput_.empty()) {
                 const bool alone = waitingInput_.size() == waitingSize_;
                 pasteText(waitingInput_, waitingInput_, std::exchange(waitingCode_, false),
-                          alone ? waitingSource_ : ClipboardSource::text);
+                          alone ? waitingMark_ : ClipboardMark{ClipboardSource::text});
                 waitingSize_ = 0;
                 waitingInput_.clear();
                 if (std::exchange(waitingPaste_, false)) recordPaste();
@@ -4290,7 +4349,7 @@ private:
     void ensureBubble() {
         if (bubble_.created()) return;
         bubble_.create(window_, theme_, chromeFonts_, Bubble::Host{[this](UINT id) {
-            if (id == ribbon || id == question || id == copyMarkdown || id == copyForAi) bubble_.hide();
+            if (id == ribbon || id == question || id == copyMarkdown || id == copyForAi || id == linkCommand) bubble_.hide();
             command(id);
             if (bubble_.visible()) {
                 bubble_.state(formatState_);
@@ -4474,6 +4533,7 @@ private:
             }
             *marks[k] = on;
         }
+        value.link = linked(range);
         return value;
     }
 
@@ -4491,6 +4551,7 @@ private:
         if (replacing_ || !editor_ || document_.styles().empty()) return;
         refreshFormat();
         if (slash_.visible()) slashRefresh();
+        if (linkMenu_.visible()) linkRefresh();
         const auto range = selection();
         if (bubble_.visible() && !bubble_.keyboardMode() &&
             (range.start != bubbleRange_.start || range.end != bubbleRange_.end)) bubble_.hide();
@@ -4516,10 +4577,14 @@ private:
                     applyShortcut(*shortcut, range);
                 } else if (character == L'/' && !slash_.visible() && slashAllowed(caret - 1)) {
                     openSlash(caret - 1);
+                } else if (character == L'[' && caret > 1 && document_.text()[caret - 2] == u'[' && !linkMenu_.visible() &&
+                           linkAllowed({caret, caret})) {
+                    openLinkMenu(caret - 2);
                 }
             }
         }
         if (slash_.visible()) slashRefresh();
+        if (linkMenu_.visible()) linkRefresh();
         refreshFormat();
     }
 
@@ -4668,10 +4733,11 @@ private:
         else if (id == dateCommand) {
             const auto date = todayText();
             shortcut.insert.assign(date.begin(), date.end());
-        }
+        } else if (id == linkCommand) shortcut.insert = u"[[";
         if (!applyShortcut(shortcut, range)) return;
         trace_.mark("SlashApplied");
         if (id == ribbon || id == question) command(id);
+        if (id == linkCommand) openLinkMenu(at);
     }
 
     // Keys for the slash menu and the bubble while Rich Edit has focus. True when consumed.
@@ -4689,6 +4755,27 @@ private:
             default: return false;
             }
         }
+        if (linkMenu_.visible()) {
+            switch (key) {
+            case VK_UP: linkMenu_.move(-1); return true;
+            case VK_DOWN: linkMenu_.move(1); return true;
+            case VK_RETURN:
+            case VK_TAB:
+                settleLinkRows();
+                if (linkMenu_.chosen()) {
+                    insertLink();
+                    if (key == VK_RETURN) swallowChar_ = VK_RETURN;
+                    return true;
+                }
+                closeLinkMenu();
+                return false;
+            case VK_ESCAPE: closeLinkMenu(); return true;
+            case VK_LEFT: case VK_RIGHT: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+                closeLinkMenu();
+                return false;
+            default: return false;
+            }
+        }
         if (bubble_.keyboardMode()) return bubble_.keyboard(key);
         if (bubble_.visible() && key == VK_ESCAPE) {
             bubble_.hide();
@@ -4697,7 +4784,291 @@ private:
         return false;
     }
 
+    // ---- Note links (U6) --------------------------------------------------------------------
+    static NoteId linkId(const std::string& value) {
+        NoteId id{};
+        const auto end = value.data() + value.size();
+        const auto read = std::from_chars(value.data(), end, id);
+        return read.ec == std::errc{} && read.ptr == end && id > 0 ? id : 0;
+    }
+
+    std::uint64_t libraryMark() const { return std::hash<std::wstring>{}(preferences_.parent_path().wstring()); }
+
+    // Where a link leads now, or nothing when the library could not be read.
+    std::optional<LinkTarget> lookUp(const std::string& value) const {
+        try {
+            return linkTarget(preferences_.parent_path(), linkId(value));
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    static bool touches(const InlineSpan& span, TextRange range) {
+        return span.kind == SpanKind::link && (range.start == range.end ? span.start < range.start && span.end > range.start :
+                                                                         span.start < range.end && span.end > range.start);
+    }
+
+    bool linked(TextRange range) const {
+        return std::ranges::any_of(document_.spans(), [&](const InlineSpan& span) { return touches(span, range); });
+    }
+
+    // Links are for plain text in the library: not for code, and not inside another link.
+    bool linkAllowed(TextRange range) const {
+        return !quick_ && !document_.styles().empty() && !selectionInCode(range) && !linked(range);
+    }
+
+    // The link whose characters are under a point of the page.
+    const InlineSpan* linkUnder(POINT at) const {
+        if (document_.spans().empty()) return nullptr;
+        POINTL point{at.x, at.y};
+        const int nearest = static_cast<int>(SendMessageW(editor_, EM_CHARFROMPOS, 0, reinterpret_cast<LPARAM>(&point)));
+        const int size = static_cast<int>(document_.text().size());
+        // Rich Edit answers with the nearest gap, so the character may be on either side of it.
+        for (const int i : {nearest, nearest - 1}) {
+            if (i < 0 || i >= size) continue;
+            const auto* link = document_.linkAt({i, i + 1});
+            if (!link) continue;
+            const auto line = lineBox(i);
+            POINT screen = at;
+            ClientToScreen(editor_, &screen);
+            if (screen.y < line.first.y || screen.y >= line.second.y) continue;
+            POINTL from{}, to{};
+            SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&from), i);
+            SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&to), i + 1);
+            // The last character of a wrapped line has its end on the next line.
+            if (from.y != to.y) to.x = from.x + dip(12);
+            if (at.x >= std::min(from.x, to.x) && at.x < std::max(from.x, to.x)) return link;
+        }
+        return nullptr;
+    }
+
+    void openLink(const std::string& value) {
+        closePopups();
+        if (quick_) return status(L"Links open in the library window, not in Quick Note.");
+        const auto target = lookUp(value);
+        if (!target) return status(L"Could not read the linked note. Try again.");
+        if (target->gone) return status(L"The linked note was deleted forever.");
+        if (target->trashed) {
+            const auto text = L"\u201C" + shownTitle(target->title) + L"\u201D is in Trash. Restore it to open it.";
+            return status(text.c_str());
+        }
+        trace_.mark("LinkOpened");
+        Hit hit{};
+        hit.note = target->id;
+        openFromPalette(hit);
+    }
+
+    LibraryQuery titleQuery(const std::wstring& text) const {
+        LibraryQuery query;
+        query.text = toUtf8(text);
+        query.mode = SearchMode::typing;
+        query.scope = Scope::titles;
+        query.limit = 50;
+        return query;
+    }
+
+    // Everything but the open note, which has no use for a link to itself.
+    std::vector<Hit> linkable(std::vector<Hit> hits) const {
+        std::erase_if(hits, [this](const Hit& hit) { return hit.note == note_.id; });
+        return hits;
+    }
+
+    std::vector<Hit> findTitles(const std::wstring& text) const {
+        try {
+            return linkable(browse(preferences_.parent_path(), titleQuery(text)).hits);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    void openLinkMenu(int at) {
+        ensurePalette();
+        if (!linkMenu_.created()) linkMenu_.create(window_, theme_, chromeFonts_, [this] { insertLink(); });
+        closeSlash();
+        bubble_.hide();
+        const auto box = lineBox(at);
+        linkAt_ = at;
+        linkMenu_.open(box.first, box.second.y);
+        linkText_.clear();
+        linkSerial_ = reader_.request(Channel::links, titleQuery(linkText_));
+        trace_.mark("LinkMenuOpened");
+    }
+
+    void closeLinkMenu() {
+        if (linkMenu_.visible()) reader_.cancel(Channel::links);
+        linkMenu_.close();
+        linkAt_ = -1;
+        linkSerial_ = 0;
+    }
+
+    void linkRowsReady(std::uint64_t serial) {
+        auto result = reader_.take(Channel::links, serial);
+        if (!result || !linkMenu_.visible() || serial != linkSerial_) return;
+        linkSerial_ = 0;
+        linkMenu_.rows(result->page ? linkable(std::move(result->page->hits)) : std::vector<Hit>{});
+        trace_.mark("LinkMenuRows");
+    }
+
+    // A key that chooses a row must act on the rows for the text as it is now.
+    void settleLinkRows() {
+        if (!linkSerial_) return;
+        reader_.cancel(Channel::links);
+        linkSerial_ = 0;
+        linkMenu_.rows(findTitles(linkText_));
+    }
+
+    // The text between [[ and the caret filters the list; ]] after a title chooses that note.
+    void linkRefresh() {
+        if (!linkMenu_.visible() || linkAt_ < 0) return closeLinkMenu();
+        CHARRANGE range{};
+        SendMessageW(editor_, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&range));
+        if (range.cpMin != range.cpMax || range.cpMin < linkAt_ + 2 || range.cpMin - linkAt_ > 100) return closeLinkMenu();
+        std::wstring text;
+        try {
+            text = readEditorRange(editor_, linkAt_, range.cpMin);
+        } catch (...) {
+            return closeLinkMenu();
+        }
+        if (!text.starts_with(L"[[") || text.find_first_of(L"\r\n") != std::wstring::npos ||
+            (text.size() > 2 && text[2] == L' ')) return closeLinkMenu();
+        text.erase(0, 2);
+        const bool closed = text.ends_with(L"]]");
+        while (text.ends_with(L']')) text.pop_back();
+        if (text != linkText_) {
+            linkText_ = text;
+            linkSerial_ = reader_.request(Channel::links, titleQuery(linkText_));
+        }
+        // The model may be one keystroke behind: typed() comes back here once it is not.
+        if (!closed || static_cast<int>(document_.text().size()) != editorLength(editor_)) return;
+        settleLinkRows();
+        const auto& rows = linkMenu_.rows();
+        const auto same = std::ranges::find_if(rows, [&](const Hit& hit) {
+            const auto title = shownTitle(hit.title);
+            return CompareStringOrdinal(title.c_str(), -1, text.c_str(), -1, TRUE) == CSTR_EQUAL;
+        });
+        if (text.empty() || same == rows.end()) return closeLinkMenu();
+        linkMenu_.select(static_cast<std::size_t>(same - rows.begin()));
+        insertLink();
+    }
+
+    static Shortcut linkTo(TextRange replaced, const Hit& hit) {
+        Shortcut shortcut{{replaced}};
+        shortcut.insert = codeUnits(shownTitle(hit.title));
+        shortcut.link = std::to_string(hit.note);
+        return shortcut;
+    }
+
+    void insertLink() {
+        const auto* chosen = linkMenu_.chosen();
+        const int at = linkAt_;
+        const auto range = selection();
+        if (!chosen || at < 0 || range.start != range.end || range.start <= at || !editable_ || composing_) return closeLinkMenu();
+        const auto shortcut = linkTo({at, range.start}, *chosen);
+        closeLinkMenu();
+        if (applyShortcut(shortcut, range)) trace_.mark("LinkInserted");
+    }
+
+    // Links the selected text, or puts a linked title at the caret. Pressed again, it removes the link.
+    void linkSelection() {
+        if (!editable_ || composing_ || replacing_ || document_.styles().empty()) return;
+        if (quick_) return status(L"Links are made in the library window, not in Quick Note.");
+        const auto range = selection();
+        if (range.start != range.end && linked(range)) return unlink();
+        if (selectionInCode(range)) return status(L"Links are not available in code.");
+        if (linked(range)) return status(L"This text is already a link.");
+        if (document_.blockAt(range.start) != document_.lastSelected(range))
+            return status(L"Select text in one paragraph to link it.");
+        const auto& all = document_.text();
+        const std::wstring seed(all.begin() + range.start, all.begin() + std::min(range.end, range.start + 80));
+        const auto first = lineBox(range.start), last = lineBox(range.end);
+        const RECT anchor{first.first.x, first.first.y, first.first.x + dip(20), last.second.y};
+        const auto draft = note_.draft;
+        const auto generation = session_.generation();
+        const auto chosen = linkSheet(sheetEnv(), [this](const std::wstring& text) { return findTitles(text); }, seed, anchor);
+        SetFocus(editor_);
+        if (!chosen || draft != note_.draft || generation != session_.generation() || !editable_) return;
+        if (range.start == range.end) {
+            // An empty cut marks the place.
+            if (!applyShortcut(linkTo(range, *chosen), range)) return;
+            const auto end = range.start + static_cast<int>(shownTitle(chosen->title).size());
+            SendMessageW(editor_, EM_SETSEL, end, end);
+            trace_.mark("LinkInserted");
+            return;
+        }
+        if (!document_.link(range, std::to_string(chosen->note))) return;
+        linksChanged(range);
+    }
+
+    void unlink() {
+        const auto range = selection();
+        if (!editable_ || composing_ || !document_.link(range, {})) return;
+        linksChanged(range);
+    }
+
+    void linksChanged(TextRange range) {
+        project(document_.blockAt(range.start), document_.lastSelected(range));
+        changed();
+        refreshFormat(true);
+        trace_.mark("LinksChanged");
+    }
+
+    // Asks what links to the open note and whether its own links still lead somewhere. The answer
+    // comes from the saved library, so it is asked again after everything that changes it.
+    void refreshLinks() {
+        if (!modern()) return;
+        if (quick_ || !note_.id) {
+            reader_.cancel(Channel::backlinks);
+            if (backlinks_.show({}, false)) layout();
+            return;
+        }
+        ensurePalette();
+        LibraryQuery query;
+        query.linksOf = note_.id;
+        linksFor_ = note_.id;
+        reader_.request(Channel::backlinks, query);
+    }
+
+    void linksReady(std::uint64_t serial) {
+        auto result = reader_.take(Channel::backlinks, serial);
+        if (!result || linksFor_ != note_.id || quick_) return;
+        auto page = result->page ? std::move(*result->page) : Page{};
+        std::vector<std::string> changedLinks;
+        for (const auto& target : page.targets) {
+            auto value = std::to_string(target.id);
+            const auto at = std::ranges::find(surface_.lost, value);
+            const bool dead = target.trashed || target.gone;
+            if (dead == (at != surface_.lost.end())) continue;
+            if (dead) surface_.lost.push_back(value);
+            else surface_.lost.erase(at);
+            changedLinks.push_back(std::move(value));
+        }
+        if (!changedLinks.empty())
+            for (const auto& span : document_.spans())
+                if (span.kind == SpanKind::link && std::ranges::find(changedLinks, span.value) != changedLinks.end())
+                    project(document_.blockAt(span.start), document_.blockAt(span.start));
+        if (!backlinks_.handle()) {
+            if (page.hits.empty()) return;
+            backlinks_.create(window_, theme_, chromeFonts_, [this](NoteId id) { openLink(std::to_string(id)); });
+            backlinks_.restyle(surface_.paper);
+        }
+        const bool focused = backlinks_.hasFocus();
+        const bool toggled = backlinks_.show(std::move(page.hits), page.more);
+        if (focused && !backlinks_.any()) SetFocus(editor_);
+        if (toggled) {
+            const auto anchor = topAnchor(editor_);
+            layout();
+            restoreAnchor(editor_, anchor);
+        } else if (backlinks_.any() && shownStyle(backlinks_.handle())) {
+            RECT area{};
+            GetWindowRect(backlinks_.handle(), &area);
+            MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&area), 2);
+            backlinks_.place(area.left, area.top, area.right - area.left);
+        }
+        trace_.mark("LinksRefreshed");
+    }
+
     void closePopups() {
+        closeLinkMenu();
         closeSlash();
         bubble_.hide();
     }
@@ -4902,6 +5273,14 @@ private:
 
     void copyMarkdownOf(const EditorDocument& document, TextRange range, bool forAi, const std::string& ownTitle,
                         NoteId notebook, const std::string& source) {
+        MarkdownLinks links;
+        std::map<std::string, std::u16string> titles;
+        links.title = [&](const std::string& target) {
+            const auto [at, fresh] = titles.try_emplace(target);
+            if (fresh) if (const auto found = lookUp(target); found && !found->gone)
+                at->second = codeUnits(shownTitle(found->title));
+            return at->second;
+        };
         std::u16string text;
         if (forAi) {
             const auto& all = document.text();
@@ -4912,15 +5291,17 @@ private:
             if (notebook == 1) origin.notebook = u"Inbox";
             else if (book) origin.notebook = codeUnits(fromUtf8(book->title));
             origin.source = codeUnits(fromUtf8(source));
-            text = markdownForAi(document, range, origin);
+            text = markdownForAi(document, range, origin, &links);
         } else {
-            text = markdown(document, range);
+            text = markdown(document, range, &links);
         }
         if (text.empty()) {
             status(L"Nothing to copy.");
             return;
         }
-        const bool copied = writeClipboard(window_, std::wstring(text.begin(), text.end()), ClipboardSource::markdown);
+        ClipboardMark mark{ClipboardSource::markdown, libraryMark()};
+        for (const auto& target : links.targets) mark.links.push_back(linkId(target));
+        const bool copied = writeClipboard(window_, std::wstring(text.begin(), text.end()), mark);
         status(!copied ? L"Clipboard is busy. Try copying again." : forAi ? L"Copied for AI" : L"Copied as Markdown");
     }
 
@@ -4996,6 +5377,13 @@ private:
     FormatBar formatBar_;
     Bubble bubble_;
     SlashMenu slash_;
+    LinkMenu linkMenu_;
+    Backlinks backlinks_;
+    std::wstring linkText_;          // What the link menu's rows were asked for.
+    std::uint64_t linkSerial_{};     // The request still out for them, or 0.
+    NoteId linksFor_{};
+    int linkAt_{-1};                 // Where [[ starts.
+    bool linksStale_{};
     FormatState formatState_{};
     std::vector<CodeChip> codeChips_;
     Canvas chipCanvas_;
@@ -5040,7 +5428,7 @@ private:
     std::optional<std::uint64_t> copySavedGeneration_;
     std::wstring waitingInput_;
     // Where the queue came from, while it is one paste of waitingSize_ characters.
-    ClipboardSource waitingSource_{ClipboardSource::text};
+    ClipboardMark waitingMark_{ClipboardSource::text};
     std::size_t waitingSize_{};
     std::function<void()> checkpointEdit_;
     TextRange checkpointRange_{};

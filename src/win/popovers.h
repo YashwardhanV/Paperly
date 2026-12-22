@@ -7,18 +7,25 @@
 #include "library.h"
 #include "sheet.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace paperly {
 // Control ids inside the popovers, for tests.
-constexpr int moveFilterId = 351, moveListId = 352, fontFilterId = 311, fontListId = 312, infoSourceId = 321;
+constexpr int moveFilterId = 351, moveListId = 352, fontFilterId = 311, fontListId = 312, infoSourceId = 321,
+              linkFilterId = 361, linkListId = 362;
 
 // The notebook a note moves to, or 0 when cancelled. books lists every notebook; the current
 // one is left out. keepsLook: the note has its own appearance, which moving keeps.
 NoteId moveSheet(const SheetEnv& env, const std::vector<Notebook>& books, NoteId current, bool keepsLook,
                  std::optional<RECT> anchor);
+
+// The note to link to, or nothing when cancelled. search returns the notes for the typed words, the
+// latest ones for none. seed fills the filter when it finds something.
+std::optional<Hit> linkSheet(const SheetEnv& env, const std::function<std::vector<Hit>(const std::wstring&)>& search,
+                             const std::wstring& seed, std::optional<RECT> anchor);
 
 // A writing font family, or nothing when cancelled. Fonts are listed only when it opens.
 std::optional<std::wstring> fontSheet(const SheetEnv& env, const std::wstring& current, std::optional<RECT> anchor);

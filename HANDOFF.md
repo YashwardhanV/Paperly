@@ -2,7 +2,7 @@
 
 ## UI rebuild / U0–U6 / 22 December 2026
 
-U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for their desktop checks. U6 (new features) has begun: smart paste is built on `ui/u6-smart-paste`, cut from `ui/u5-study-review`, Copy for AI on `ui/u6-copy-for-ai`, and checklists on `ui/u6-checklists`, each cut from the one before. The build order of the rest is in the [plan](docs/UI-REBUILD.md#phase-u6--new-features).
+U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for their desktop checks. U6 (new features) has begun: smart paste is built on `ui/u6-smart-paste`, cut from `ui/u5-study-review`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, and note links on `ui/u6-note-links`, each cut from the one before. The build order of the rest is in the [plan](docs/UI-REBUILD.md#phase-u6--new-features).
 
 **U5 changes the library.** The first start of a U5 build, in either chrome, upgrades the library to schema v6 and keeps a verified `notes.sqlite3.v5-backup` beside it. Paperly 0.8.0 then refuses that library. To go back, use the backup. Try U5 builds on a test profile first (`PAPERLY_TEST_PROFILE`).
 
@@ -18,7 +18,7 @@ U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for
 - U4: sheets and popovers instead of dialogs and message boxes, F2 to rename inline, a new-notebook row, dragging a note to a notebook, the Export sheet with a live preview, Note info, and a Settings page. Only Version preview (U6) still opens a classic dialog.
 - U5: the Study panel (Outline, Ribbons, Questions, and a card for marks that need placement), revision on the page with covered answers, and Review across notebooks from the sidebar.
 
-- U6 so far: Ctrl+V turns Markdown into headings, lists, quotes, code and marks, with an Undo toast; Ctrl+Shift+Alt+V pastes plain text. Copy for AI adds the title, notebook and source to the Markdown of a note or selection; the note row menu has it too. `[ ] ` makes a checklist item, and its box or Ctrl+Shift+Enter ticks it.
+- U6 so far: Ctrl+V turns Markdown into headings, lists, quotes, code and marks, with an Undo toast; Ctrl+Shift+Alt+V pastes plain text. Copy for AI adds the title, notebook and source to the Markdown of a note or selection; the note row menu has it too. `[ ] ` makes a checklist item, and its box or Ctrl+Shift+Enter ticks it. `[[` finds a note by title and links to it; Ctrl+click or Enter opens a link, and “Linked from” under the page lists the notes that link here.
 
 **Keys added in `chrome=new`:** Ctrl+K search, Ctrl+Shift+P commands, Ctrl+. selection actions, Ctrl+, Settings, Ctrl+Shift+N new note (Ctrl+N stays Quick Note), F6 to move between the sidebar, the list, the toolbar and the page. Typing `# `, `## `, `### `, `- `, `* ` or `> ` at the start of a paragraph, `**bold**`, `_italic_` or `==highlight==`, or ```` ``` ```` then Enter formats as you type; Ctrl+Z right after restores the characters. `/` at the start of a paragraph or after a space opens the slash menu.
 
@@ -35,9 +35,10 @@ U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for
 - `src/win/study_view` (the panel), `slips` (the covers and the revision bar) and `review_view` (the Review page): U5. `src/store/schedule` holds the scheduling and the due list; `Worker::review` is the queue for grades.
 - `src/store/markdown` holds both directions, Copy as Markdown and smart paste; `EditorDocument::reformat` makes the formatting its own undo step after the plain paste. `writeClipboard` marks Paperly's own copies (`ClipboardSource`). `markdownForAi` adds the lead, and `readNote` in the library reads a row's note without opening it: U6.
 - Checklists are `Role::task` with `BlockStyle::done`. `EditorDocument::toggleDone` is the undo step, `Surface` paints and hit-tests the box (`taskBox`, `taskAt`), and `roleCode` in `note.h` is the number that revisions and export jobs store: U6.
+- Note links are `SpanKind::link` spans whose value is the note id. `EditorDocument::link` is the undo step. `LibraryQuery::linksOf` reads the backlinks and the state of each target, and `Surface::lost` holds the targets to strike through. `src/win/links_view` has the `[[` list and the strip; the rest is in the note links section of `main.cpp`: U6.
 - `src/win/main.cpp` wires it all in its `chrome=new` sections (`modernMessage`, `layoutModern`, `modernKeys`, `modernCommand` and the U3 functions).
 
-**Testing it.** `verify_x64.py` runs the UI journeys, including `ui_sheets.py` for U4, `ui_study.py` for U5, and `ui_paste.py`, `ui_copy.py` and `ui_tasks.py` for U6, listed under [Build and verify](#build-and-verify). On the harness's private window station `IsWindowVisible` is false for every window and `WM_PAINT` never arrives: check the `WS_VISIBLE` style, and time paints on a desktop of the interactive station.
+**Testing it.** `verify_x64.py` runs the UI journeys, including `ui_sheets.py` for U4, `ui_study.py` for U5, and `ui_paste.py`, `ui_copy.py`, `ui_tasks.py` and `ui_links.py` for U6, listed under [Build and verify](#build-and-verify). On the harness's private window station `IsWindowVisible` is false for every window and `WM_PAINT` never arrives: check the `WS_VISIBLE` style, and time paints on a desktop of the interactive station.
 
 ## Paperly 0.8.0 / Phase 8 / 18 December 2026
 

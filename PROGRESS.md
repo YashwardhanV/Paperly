@@ -3,7 +3,7 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 22 December 2026
 
-**Three of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai` and checklists on `ui/u6-checklists`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other six features.**
+**Four of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists` and note links on `ui/u6-note-links`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other five features.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -14,11 +14,16 @@
 - **Checklists:** `[ ] ` or the slash menu makes an item, and `[x] ` a done one. A click on the box or Ctrl+Shift+Enter toggles it in one undo step; a selection toggles together. Done items are struck through in the secondary ink. Items nest like lists. Enter starts an open item.
 - **Checklists in storage:** block kind `task` with `attr_json` `{"done":true}`, as planned, with no schema change. Revisions and export jobs use role 7 for an open item and 8 for a done one. A U5 build cannot open a note that has tasks.
 - **Checklists elsewhere:** Markdown `- [ ]` and `- [x]` both ways, `[ ]` and `[x]` in TXT, ☐ and ☑ in EPUB, a drawn box in PDF. Classic shows tasks and ticks them by the box, but cannot make them.
+- **Note links:** `[[` lists notes by title; Enter, Tab or a closing `]]` links one in a single undo step. Link to note in the slash menu, the bubble and the palette does the same, and links selected text. Ctrl+click, or Enter inside a link, opens the note. A link to a note in Trash is struck through and says where the note is.
+- **Linked from:** a strip under the page names the notes that link here. F6 reaches it. It is read again after each save, and only shows when there is something to show.
+- **Links in storage:** a span of kind 3 whose value is the note id, with no schema change, so renaming and moving do not touch it. The page keeps the words the link was made with.
+- **Links elsewhere:** `[[Title]]` in Markdown and TXT, with the words kept when they differ. EPUB and PDF lead to the chapter when the note is in the same export. Links pasted from Paperly's own copy are links again in the same library. Classic draws links but cannot make or open them.
 
 ### U6 exit gate
 
-- **Round trip.** Open. `ui_markdown` exports and reads back 40,000 random notes with no difference, and pastes and undoes 40,000 more. In the app, 15 blocks and 3 marks came back identical in the library. Alignment and marks inside code have no Markdown form. Tasks are now part of the random notes; links are not built yet.
-- **Checklist state.** Passed for checklists; links are open. `migration_test` covers save, reopen, identity and version restore, `library_test` a backup and restore, `shortcuts_test` undo and redo, and [`export_edges.py`](tests/export_edges.py) TXT and EPUB. [`export_pages.py`](tests/export_pages.py) finds the PDF boxes in all four presets; it is run by hand, not by `verify_x64.py`.
+- **Round trip.** Passed for everything Markdown can hold. `ui_markdown` exports and reads back 40,000 random notes with no difference, and pastes and undoes 40,000 more. In the app, 15 blocks and 3 marks came back identical in the library. Alignment and marks inside code have no Markdown form. Tasks and links are part of the random notes, and [`ui_links.py`](tests/ui_links.py) copies and pastes links in the app.
+- **Checklist state and link targets.** Passed. For checklists, `migration_test` covers save, reopen, identity and version restore, `library_test` a backup and restore, `shortcuts_test` undo and redo, and [`export_edges.py`](tests/export_edges.py) TXT and EPUB. [`export_pages.py`](tests/export_pages.py) finds the PDF boxes in all four presets; it is run by hand, not by `verify_x64.py`. For links, `library_test` covers version restore, Trash, permanent deletion, backup and restore; `shortcuts_test` undo and redo; `ui_links.py` save and reopen; and the same two export scripts all three formats.
+- **Renames and moves.** Passed. `library_test` and `ui_links.py` rename and move a linked note, and backlinks are right after one save.
 - The other items belong to the features still to come.
 
 ### Other checks
@@ -34,7 +39,12 @@
 
 - **Copy for AI ([Debug log](out/ui-u6-copy-gcc-debug/evidence/results.log), [Release log](out/ui-u6-copy-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-copy` passed in both. [`tests/ui_copy.py`](tests/ui_copy.py) covers a row, unsaved text, a selection, the bubble, an empty note and revision. In Release: note switch p95 50.1 ms, typing to paint p95 7.6 ms, 100 capture cycles at p95 paste 59.8 ms.
 
+- **Note links ([Debug log](out/ui-u6-links-gcc-debug/evidence/results.log), [Release log](out/ui-u6-links-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-links` passed in both. `ui_links.py` covers making, opening, renaming, moving, Trash, a selection, a restart, revision, Quick Note, classic and screenshots in light and dark. In Release: palette search p95 32.3 ms, note switch p95 47.2 ms, typing to paint p95 7.1 ms, 100 capture cycles at p95 paste 56.2 ms.
+- **Note switch is slightly slower.** In four [paired runs](out/ui-u6-evidence/links-repeat) against checklists the median was 43.2 to 45.9 ms against 40.9 to 42.0, higher in every pair, about 3.6 ms on average. The budget is 180 ms. The backlinks query is indexed and takes about 0.1 ms on 10,000 notes, so the rest is probably the extra read opening the library; that was not measured on its own.
+
 ### Runs that did not count
+
+- The first Release run for note links stopped in `ui_copy.py`. A list refresh came 72 ms after a save, not the usual 10, and moved the selection off the row the test was about to open. The app keeps the row while the list has focus, which the private station cannot give it, so the test now waits for the refresh. That run also had one note switch of 600 ms. Neither delay came back in 16 repeats and 120 switches, and their cause was not found.
 
 - The first full Debug run stopped in `motion_ui.py`: the overlay's first frame took longer than 200 ms. The cause was not found. It passed 3 of 3 repeats on this build and on U5's, and in both later runs. The limit is unchanged.
 - The first Release run passed without optimisation. Its folder was left from an earlier build with another spelling of the compiler path, so CMake reset its cache and dropped `CMAKE_BUILD_TYPE`. Slower palette and note-switch times gave it away. The folder was deleted and Release was run again; the figures above are from that run. `verify_x64.py` does not yet check for this.
@@ -45,6 +55,7 @@
 - Copy for AI pasted into Claude or ChatGPT, the row menu opened by hand, and the bubble in dark.
 - Narrator on a checklist. The box is painted, so its state is spoken only when it changes.
 - Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
+- Narrator on the `[[` list, a link and “Linked from”; links in high contrast on a real desktop and in EPUB readers.
 - How the toast looks in light, dark and high contrast, and Narrator reading it.
 - 150 % and 200 % scaling.
 

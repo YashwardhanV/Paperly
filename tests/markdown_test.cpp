@@ -26,25 +26,25 @@ void require(bool value, const std::string& message) {
     if (!value && ++failures <= 20) std::printf("FAIL %s\n", message.c_str());
 }
 
-using Mark = std::tuple<int, int, int>;
+using Mark = std::tuple<int, int, int, std::string>;
 
 // Marks per paragraph, joined where they touch, as SQLite stores and Rich Edit shows them. Marks
 // inside code have no Markdown form.
 std::vector<Mark> marks(const std::u16string& text, const std::vector<BlockStyle>& styles, const std::vector<InlineSpan>& spans) {
     std::vector<Mark> result;
-    for (int kind = 0; kind < 3; ++kind) {
-        std::vector<char> on(text.size(), 0);
+    for (int kind = 0; kind < 4; ++kind) {
+        std::vector<std::string> on(text.size());
         for (const auto& span : spans) if (static_cast<int>(span.kind) == kind)
-            for (int i = span.start; i < span.end; ++i) on[i] = 1;
+            for (int i = span.start; i < span.end; ++i) on[i] = kind == 3 ? span.value : "x";
         std::size_t block{};
         for (int i = 0, from = -1; i <= static_cast<int>(text.size()); ++i) {
             const bool end = i == static_cast<int>(text.size()) || text[i] == u'\n';
-            const bool marked = !end && on[i] && styles[block].role != Role::code;
-            if (marked && from < 0) from = i;
-            if (!marked && from >= 0) {
-                result.push_back({kind, from, i});
+            const bool marked = !end && !on[i].empty() && styles[block].role != Role::code;
+            if (from >= 0 && (!marked || on[i] != on[from])) {
+                result.push_back({kind, from, i, on[from]});
                 from = -1;
             }
+            if (marked && from < 0) from = i;
             if (end) ++block;
         }
     }
@@ -56,22 +56,60 @@ std::vector<Mark> marks(const EditorDocument& doc) { return marks(doc.text(), do
 int length(const EditorDocument& doc) { return static_cast<int>(doc.text().size()); }
 
 // Pastes text the way the window does: the plain text, then its formatted form.
-std::optional<TextRange> paste(EditorDocument& doc, TextRange at, const std::u16string& text, bool own = false) {
-    const auto formatted = fromMarkdown(text, own);
+std::optional<TextRange> paste(EditorDocument& doc, TextRange at, const std::u16string& text, bool own = false,
+                               const std::vector<std::string>* targets = nullptr) {
+    std::size_t next{};
+    LinkResolver resolve;
+    if (targets) resolve = [&](std::u16string_view) { return next < targets->size() ? (*targets)[next++] : std::string("extra"); };
+    const auto formatted = fromMarkdown(text, own, resolve);
+    if (targets) require(next == targets->size(), "every link written is read: " + narrow(text));
     doc.replace(at, text, at);
     return doc.reformat({at.start, at.start + static_cast<int>(text.size())}, formatted);
 }
 
 void checkRoundTrip(const EditorDocument& doc, const std::string& name) {
-    const auto copied = markdown(doc, {0, length(doc)});
+    MarkdownLinks links;
+    links.title = [](const std::string& target) {
+        // 1 is shown by its own text, 2 was renamed and 3 is gone.
+        return target == "2" ? std::u16string(u"New [name] | \\ *x*") : std::u16string{};
+    };
+    const auto copied = markdown(doc, {0, length(doc)}, &links);
     if (copied.empty()) return;
     EditorDocument back;
     back.reset();
-    paste(back, {0, 0}, copied, true);
+    paste(back, {0, 0}, copied, true, &links.targets);
     require(back.text() == doc.text(), name + " text: " + narrow(copied) + " -> " + narrow(back.text()) + " for " + narrow(doc.text()));
     // One plain line joins the paragraph it is pasted into, so its role is the paragraph's.
     require(back.styles() == doc.styles(), name + " styles: " + narrow(copied));
     if (back.text() == doc.text()) require(marks(back) == marks(doc), name + " marks: " + narrow(copied));
+}
+
+void checkLinks() {
+    EditorDocument doc;
+    doc.reset(u"See Trees and Old name now", {}, {{4, 9, SpanKind::link, "7"}, {14, 22, SpanKind::link, "8"},
+                                                  {0, 9, SpanKind::strong, {}}});
+    MarkdownLinks links;
+    links.title = [](const std::string& target) { return std::u16string(target == "8" ? u"New name" : u"Trees"); };
+    const auto text = markdown(doc, {0, length(doc)}, &links);
+    require(text == u"**See [[Trees]]** and [[New name|Old name]] now", "links as Markdown: " + narrow(text));
+    require(links.targets == std::vector<std::string>{"7", "8"}, "targets in order");
+    require(markdown(doc, {6, 9}) == u"**[[ees]]**", "part of a link: " + narrow(markdown(doc, {6, 9})));
+    // Without targets, and from elsewhere, brackets are text.
+    require(fromMarkdown(text, true).text == u"See [[Trees]] and [[New name|Old name]] now", "brackets stay text without targets");
+    doc.reset(u"a [[b]] c");
+    require(markdown(doc, {0, 9}) == u"a \\[\\[b]] c", "typed brackets are not a link: " + narrow(markdown(doc, {0, 9})));
+    // Bold over half a link.
+    doc.reset(u"abcd", {}, {{0, 4, SpanKind::link, "7"}, {2, 4, SpanKind::strong, {}}});
+    checkRoundTrip(doc, "half bold link");
+    // For AI: the title line holds a link too, and the targets keep their order.
+    doc.reset(u"Trees\nsee Old name", {}, {{0, 5, SpanKind::link, "7"}, {10, 18, SpanKind::link, "8"}});
+    links.targets.clear();
+    NoteOrigin origin;
+    origin.title = u"Trees";
+    origin.notebook = u"[[Java]]";
+    const auto ai = markdownForAi(doc, {0, length(doc)}, origin, &links);
+    require(ai == u"# [[Trees]]\n\nNotebook: \\[\\[Java]]\n\nsee [[New name|Old name]]", "links for AI: " + narrow(ai));
+    require(links.targets == std::vector<std::string>{"7", "8"}, "targets for AI");
 }
 
 void checkRandom() {
@@ -79,7 +117,7 @@ void checkRandom() {
     const std::u16string_view pieces[]{u"a", u"b c", u" ", u"  ", u"*", u"**", u"***", u"_", u"__", u"=", u"==", u"`", u"``", u"```",
         u"\\", u"#", u"# ", u"## ", u"- ", u"* ", u"> ", u">", u"1. ", u"[ ] ", u"[x]", u"- [ ] ", u"\t", u"<em>", u"</em>", u"<strong>", u"</mark>", u"<", u":",
         u"https://x.y/_a_", u"http://", u"://", u"snake_case", u"x==y", u".", u"(", u")", u"\u0939\u093F\u0902\u0926\u0940", u"\u4F60\u597D",
-        u"\U0001F600", u"\u201Cq\u201D", u"int x = 1;", u"def f():", u"\u00A0"};
+        u"\U0001F600", u"\u201Cq\u201D", u"int x = 1;", u"def f():", u"\u00A0", u"[", u"[[", u"]]", u"]", u"|", u"[[b]]"};
     std::mt19937 random(20261222);
     const auto pick = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
     for (int round = 0; round < 40000; ++round) {
@@ -101,7 +139,11 @@ void checkRandom() {
             const int end = std::min(to, static_cast<int>(text.size()));
             const auto low = [&](int at) { return at < static_cast<int>(text.size()) && text[at] >= 0xDC00 && text[at] <= 0xDFFF; };
             if (low(from) || low(end)) continue;
-            spans.push_back({from, end, static_cast<SpanKind>(pick(3)), {}});
+            const auto kind = static_cast<SpanKind>(pick(4));
+            const bool taken = kind == SpanKind::link && std::ranges::any_of(spans, [&](const InlineSpan& s) {
+                return s.kind == kind && s.start < end && s.end > from;
+            });
+            if (!taken) spans.push_back({from, end, kind, kind == SpanKind::link ? std::to_string(1 + pick(3)) : ""});
         }
         EditorDocument doc;
         doc.reset(text, {}, spans, styles);
@@ -315,6 +357,7 @@ int main() {
     checkTasks();
     checkPlaces();
     checkForAi();
+    checkLinks();
     checkRandom();
     checkLarge();
     std::printf(failures ? "%d Markdown checks failed\n" : "Markdown checks passed\n", failures);

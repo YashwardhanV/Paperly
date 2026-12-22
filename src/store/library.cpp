@@ -256,6 +256,24 @@ void details(sqlite3* db, Page& page) {
     }
 }
 
+// A link span's value is the target's id as text.
+void links(sqlite3* db, NoteId note, Page& page) {
+    constexpr std::size_t most = 50;
+    Statement from(db,(std::string("SELECT DISTINCT ") + columns + "n.activity FROM spans s JOIN blocks b ON b.id=s.block_id "
+        "JOIN notes n ON n.id=b.note_id" + joinBook + "WHERE s.kind=3 AND s.value=?1 AND n.deleted_utc IS NULL AND n.id<>?2 "
+        "ORDER BY n.activity DESC,n.id LIMIT " + std::to_string(most + 1)).c_str());
+    from.bind(1,std::to_string(note));
+    from.bind(2,note);
+    while (from.next()) page.hits.push_back(hit(from,{-from.number(5),0,from.number(0)}));
+    page.more = page.hits.size() > most;
+    if (page.more) page.hits.resize(most);
+    Statement to(db,"SELECT DISTINCT CAST(s.value AS INTEGER),t.id IS NULL,coalesce(t.manual_title,t.derived_title,''),"
+                    "t.deleted_utc IS NOT NULL FROM blocks b JOIN spans s ON s.block_id=b.id "
+                    "LEFT JOIN notes t ON t.id=CAST(s.value AS INTEGER) WHERE b.note_id=? AND s.kind=3 ORDER BY 1");
+    to.bind(1,note);
+    while (to.next()) page.targets.push_back({to.number(0),to.string(2),to.number(3) != 0,to.number(1) != 0});
+}
+
 void counts(sqlite3* db, Page& page) {
     Statement live(db,"SELECT notebook_id,count(*) FROM notes WHERE deleted_utc IS NULL GROUP BY notebook_id");
     while (live.next()) {
@@ -353,6 +371,18 @@ std::optional<Note> readNote(const std::filesystem::path& directory, NoteId note
     return result;
 }
 
+LinkTarget linkTarget(const std::filesystem::path& directory, NoteId note) {
+    LinkTarget target{note,{},false,true};
+    if (note <= 0) return target;
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    Statement query(reader.get(),"SELECT coalesce(manual_title,derived_title),deleted_utc IS NOT NULL FROM notes WHERE id=?");
+    query.bind(1,note);
+    if (query.next()) target = {note,query.string(0),query.number(1) != 0,false};
+    return target;
+}
+
 NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note) {
     NoteFacts facts;
     if (note <= 0) return facts;
@@ -381,6 +411,10 @@ Page browse(const std::filesystem::path& directory, const LibraryQuery& query,
     },&stop);
     sql::execute(db,"PRAGMA foreign_keys=ON; PRAGMA cache_size=-2048; BEGIN");
     Page page;
+    if (query.linksOf > 0) {
+        links(db,query.linksOf,page);
+        return page;
+    }
     Statement books(db,"SELECT id,title,appearance FROM notebooks ORDER BY sort_key,id");
     while (books.next()) page.books.push_back({books.number(0),books.string(1),decodeAppearance(books.string(2)).value()});
     if (query.text.empty()) titles(db,query,page);

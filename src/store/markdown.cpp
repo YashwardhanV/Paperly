@@ -59,7 +59,8 @@ std::vector<InlineSpan> merged(std::vector<InlineSpan> spans) {
     std::vector<InlineSpan> result;
     for (auto& span : spans) {
         if (span.start >= span.end) continue;
-        if (!result.empty() && result.back().kind == span.kind && span.start <= result.back().end)
+        if (!result.empty() && result.back().kind == span.kind && result.back().value == span.value &&
+            span.start <= result.back().end)
             result.back().end = std::max(result.back().end, span.end);
         else result.push_back(std::move(span));
     }
@@ -68,7 +69,7 @@ std::vector<InlineSpan> merged(std::vector<InlineSpan> spans) {
 
 bool same(const std::vector<InlineSpan>& a, const std::vector<InlineSpan>& b) {
     return std::ranges::equal(a, b, [](const InlineSpan& x, const InlineSpan& y) {
-        return x.start == y.start && x.end == y.end && x.kind == y.kind;
+        return x.start == y.start && x.end == y.end && x.kind == y.kind && x.value == y.value;
     });
 }
 
@@ -77,9 +78,38 @@ struct Rich {
     std::vector<InlineSpan> spans;
 };
 
+struct WikiLink {
+    std::u16string title, shown;
+    std::size_t length{};     // Characters read, brackets included.
+};
+
+// [[Title]] or [[Title|text]] at the start of in.
+std::optional<WikiLink> wikiLink(std::u16string_view in) {
+    if (!in.starts_with(u"[[")) return {};
+    WikiLink link;
+    bool divided{};
+    for (std::size_t i = 2; i < in.size(); ++i) {
+        auto c = in[i];
+        if (c == u']' && in.substr(i).starts_with(u"]]")) {
+            if (!divided) link.shown = link.title;
+            if (link.title.empty() || link.shown.empty()) return {};
+            link.length = i + 2;
+            return link;
+        }
+        if (c == u'[' || c == u']') return {};
+        if (c == u'|' && !divided) {
+            divided = true;
+            continue;
+        }
+        if (c == u'\\' && i + 1 < in.size() && asciiPunctuation(in[i + 1])) c = in[++i];
+        (divided ? link.shown : link.title) += c;
+    }
+    return {};
+}
+
 // Inline Markdown in one paragraph. Emphasis pairs as CommonMark does, except that a single *
 // inside a word stays literal like _ does, so 2*3*4 keeps its characters.
-Rich inlineText(std::u16string_view in) {
+Rich inlineText(std::u16string_view in, const LinkResolver& resolve = {}) {
     struct Marker {
         char16_t character;
         int at, left, taken;     // Position in kept, characters still unpaired, and used from the front.
@@ -124,6 +154,17 @@ Rich inlineText(std::u16string_view in) {
             keep(in.substr(i + 1, 1));
             i += 2;
             continue;
+        }
+        if (c == u'[' && resolve) {
+            if (const auto link = wikiLink(in.substr(i))) {
+                if (auto target = resolve(link->title); !target.empty()) {
+                    const int from = static_cast<int>(kept.size());
+                    keep(link->shown);
+                    spans.push_back({from, static_cast<int>(kept.size()), SpanKind::link, std::move(target)});
+                    i += link->length;
+                    continue;
+                }
+            }
         }
         if (c == u'`') {
             // Inline code has no style of its own, so it keeps its ticks and nothing inside is read.
@@ -294,12 +335,28 @@ std::u16string escaped(std::u16string_view text, bool every = false) {
     std::u16string out;
     for (std::size_t i = 0; i < text.size(); ++i) {
         const auto c = text[i];
-        const bool pair = c == u'=' && (every || (i && text[i - 1] == u'=') || (i + 1 < text.size() && text[i + 1] == u'='));
+        const bool pair = (c == u'=' || c == u'[') && (every || (i && text[i - 1] == c) || (i + 1 < text.size() && text[i + 1] == c));
         if (c == u'\\' || c == u'`' || c == u'*' || c == u'_' || c == u'<' || pair ||
             (c == u':' && (every || text.substr(i).starts_with(u"://")))) out += u'\\';
         out += c;
     }
     return out;
+}
+
+// A link as [[Title]]. shown is the text on the page.
+std::u16string linkText(const std::string& target, std::u16string_view shown, MarkdownLinks& links) {
+    const auto escape = [](std::u16string_view value) {
+        std::u16string out;
+        for (const auto c : value) {
+            if (c == u'\\' || c == u'[' || c == u']' || c == u'|') out += u'\\';
+            out += c < u' ' && c != u'\t' ? u' ' : c;
+        }
+        return out;
+    };
+    const auto title = links.title ? links.title(target) : std::u16string{};
+    links.targets.push_back(target);
+    const auto text = escape(shown);
+    return u"[[" + (title.empty() || title == shown ? text : escape(title) + u"|" + text) + u"]]";
 }
 
 std::u16string_view marker(SpanKind kind) {
@@ -313,8 +370,8 @@ std::u16string_view marker(SpanKind kind) {
 }
 
 // Marks with ** _ ==, nested by where they start. Overlaps come out crossed, which the check
-// in inlineMarkdown rejects.
-std::u16string withMarkers(std::u16string_view text, const std::vector<InlineSpan>& marks, bool escape) {
+// in inlineMarkdown rejects, and so do marks that cover only part of a link.
+std::u16string withMarkers(std::u16string_view text, const std::vector<InlineSpan>& marks, bool escape, MarkdownLinks& links) {
     struct Edge {
         int at;
         bool open;
@@ -338,12 +395,18 @@ std::u16string withMarkers(std::u16string_view text, const std::vector<InlineSpa
     std::u16string out;
     int at{};
     const auto append = [&](int until) {
+        if (until <= at) return;
         const auto part = text.substr(at, until - at);
         out += escape ? escaped(part) : std::u16string(part);
         at = until;
     };
     for (const auto& edge : edges) {
         append(edge.at);
+        if (edge.kind == SpanKind::link && edge.open) {
+            const auto& span = spans[edge.order];
+            out += linkText(span.value, text.substr(span.start, span.end - span.start), links);
+            at = span.end;
+        }
         out += marker(edge.kind);
     }
     append(static_cast<int>(text.size()));
@@ -352,7 +415,7 @@ std::u16string withMarkers(std::u16string_view text, const std::vector<InlineSpa
 
 // Works for any text and marks: everything is escaped, and the marks are tags that close and
 // reopen wherever one starts or ends.
-std::u16string withTags(std::u16string_view text, const std::vector<InlineSpan>& marks) {
+std::u16string withTags(std::u16string_view text, const std::vector<InlineSpan>& marks, MarkdownLinks& links) {
     std::vector<int> cuts{0, static_cast<int>(text.size())};
     for (const auto& span : marks) {
         cuts.push_back(span.start);
@@ -363,10 +426,16 @@ std::u16string withTags(std::u16string_view text, const std::vector<InlineSpan>&
     std::u16string out;
     for (std::size_t i = 0; i + 1 < cuts.size(); ++i) {
         std::array<bool, 3> on{};
-        for (const auto& span : marks)
-            if (span.start <= cuts[i] && span.end >= cuts[i + 1]) on[static_cast<std::size_t>(span.kind)] = true;
+        const InlineSpan* link{};
+        for (const auto& span : marks) {
+            if (span.start > cuts[i] || span.end < cuts[i + 1]) continue;
+            if (span.kind == SpanKind::link) link = &span;
+            else on[static_cast<std::size_t>(span.kind)] = true;
+        }
         for (std::size_t k = 0; k < tags.size(); ++k) if (on[k]) out += tags[k].open;
-        out += escaped(text.substr(cuts[i], cuts[i + 1] - cuts[i]), true);
+        const auto part = text.substr(cuts[i], cuts[i + 1] - cuts[i]);
+        // Pieces of one link read back as one: they touch and lead to the same note.
+        out += link ? linkText(link->value, part, links) : escaped(part, true);
         for (std::size_t k = tags.size(); k-- > 0;) if (on[k]) out += tags[k].close;
     }
     return out;
@@ -385,15 +454,21 @@ std::u16string rolePrefix(BlockStyle style) {
 }
 
 // The plainest form that reads back as exactly this paragraph.
-std::u16string inlineMarkdown(std::u16string_view text, const std::vector<InlineSpan>& marks, BlockStyle style) {
+std::u16string inlineMarkdown(std::u16string_view text, const std::vector<InlineSpan>& marks, BlockStyle style, MarkdownLinks& links) {
+    const auto written = links.targets.size();
+    const auto restart = [&] { links.targets.resize(written); };
     const auto before = rolePrefix(style);
     const auto exact = [&](const std::u16string& line) {
         if (style.role == Role::paragraph && (prefix(line).role != Role::paragraph || fenceStart(line))) return false;
         if (style.role == Role::list && prefix(line).role != Role::list) return false;
-        const auto rich = inlineText(std::u16string_view(line).substr(before.size()));
+        // Anything that reads as a link must be one, and lead to the same note.
+        auto next = written;
+        const auto rich = inlineText(std::u16string_view(line).substr(before.size()), [&](std::u16string_view) {
+            return next < links.targets.size() ? links.targets[next++] : std::string("?");
+        });
         return rich.text == text && same(rich.spans, marks);
     };
-    auto line = before + withMarkers(text, marks, false);
+    auto line = before + withMarkers(text, marks, false, links);
     if (exact(line)) return line;
     const auto protect = [&](std::u16string value) {
         // A plain paragraph that starts like a heading, a list item or a quote.
@@ -402,13 +477,17 @@ std::u16string inlineMarkdown(std::u16string_view text, const std::vector<Inline
         if (style.role == Role::list && prefix(before + value).role != Role::list) value.insert(0, 1, u'\\');
         return before + value;
     };
-    line = protect(withMarkers(text, marks, true));
+    restart();
+    line = protect(withMarkers(text, marks, true, links));
     if (exact(line)) return line;
-    return protect(withTags(text, marks));
+    restart();
+    return protect(withTags(text, marks, links));
 }
 }
 
-std::u16string markdown(const EditorDocument& doc, TextRange range) {
+std::u16string markdown(const EditorDocument& doc, TextRange range, MarkdownLinks* wanted) {
+    MarkdownLinks unused;
+    auto& links = wanted ? *wanted : unused;
     const auto& styles = doc.styles();
     const auto& all = doc.text();
     const int size = static_cast<int>(all.size());
@@ -427,11 +506,11 @@ std::u16string markdown(const EditorDocument& doc, TextRange range) {
     };
     std::vector<std::vector<InlineSpan>> marks(last - first + 1);
     for (const auto& span : doc.spans()) {
-        if (span.kind == SpanKind::link || span.end <= range.start || span.start >= range.end) continue;
+        if ((span.kind == SpanKind::link && span.value.empty()) || span.end <= range.start || span.start >= range.end) continue;
         for (auto i = std::max(first, doc.blockAt(span.start)); i <= last && doc.start(i) < span.end; ++i) {
             const int begin = std::max(doc.start(i), range.start), end = std::min(blockEnd(i), range.end);
             const int from = std::max(span.start, begin), to = std::min(span.end, end);
-            if (from < to) marks[i - first].push_back({from - begin, to - begin, span.kind, {}});
+            if (from < to) marks[i - first].push_back({from - begin, to - begin, span.kind, span.value});
         }
     }
     std::u16string out;
@@ -448,7 +527,7 @@ std::u16string markdown(const EditorDocument& doc, TextRange range) {
         const auto text = std::u16string_view(all).substr(begin, end - begin);
         if (style.role != Role::code) {
             if (!fence.empty()) line(std::exchange(fence, {}));
-            line(inlineMarkdown(text, merged(std::move(marks[i - first])), style));
+            line(inlineMarkdown(text, merged(std::move(marks[i - first])), style, links));
             continue;
         }
         if (fence.empty()) {
@@ -470,7 +549,7 @@ std::u16string markdown(const EditorDocument& doc, TextRange range) {
     return out;
 }
 
-std::u16string markdownForAi(const EditorDocument& doc, TextRange range, const NoteOrigin& origin) {
+std::u16string markdownForAi(const EditorDocument& doc, TextRange range, const NoteOrigin& origin, MarkdownLinks* links) {
     const auto& all = doc.text();
     const int size = static_cast<int>(all.size());
     range.start = std::clamp(range.start, 0, size);
@@ -511,7 +590,7 @@ std::u16string markdownForAi(const EditorDocument& doc, TextRange range, const N
         const auto role = doc.styles()[first].role;
         const bool plain = role == Role::paragraph || role == Role::title || role == Role::heading2 || role == Role::heading3;
         if (plain && !title.empty() && oneLine(std::u16string_view(all).substr(from, to - from)) == title) {
-            heading = markdown(doc, {from, to});
+            heading = markdown(doc, {from, to}, links);
             if (role != Role::paragraph) heading.erase(0, heading.find(u' ') + 1);
             // The blank lines that followed the title are replaced by the ones around the context.
             const auto rest = std::find_if(all.begin() + to, all.end(), [&](char16_t c) { return !blank(c); });
@@ -528,7 +607,7 @@ std::u16string markdownForAi(const EditorDocument& doc, TextRange range, const N
     if (const auto source = oneLine(origin.source); !source.empty()) add(u"Source: " + source);
 
     std::u16string out;
-    for (const auto& part : {heading, context, markdown(doc, range)}) {
+    for (const auto& part : {heading, context, markdown(doc, range, links)}) {
         if (part.empty()) continue;
         if (!out.empty()) out += u"\n\n";
         out += part;
@@ -557,7 +636,7 @@ bool markdownStructure(std::u16string_view text) {
     return starts != comments || !looksLikeCode(text);
 }
 
-Formatted fromMarkdown(std::u16string_view text, bool own) {
+Formatted fromMarkdown(std::u16string_view text, bool own, const LinkResolver& resolve) {
     Formatted out;
     std::optional<Fence> fence;
     std::vector<int> parents;     // Text columns of the list items this line can be nested in.
@@ -593,10 +672,10 @@ Formatted fromMarkdown(std::u16string_view text, bool own) {
             // Two spaces nest under "- ", and so do two under "1. ", as chat answers often write it.
             parents.push_back(column + 2);
         } else if (indent < line.size() && !indent) parents.clear();
-        const auto rich = inlineText(line.substr(found.length));
+        const auto rich = inlineText(line.substr(found.length), resolve);
         const int at = static_cast<int>(out.text.size()) + (first ? 0 : 1);
         add(rich.text, style);
-        for (const auto& span : rich.spans) out.spans.push_back({at + span.start, at + span.end, span.kind, {}});
+        for (const auto& span : rich.spans) out.spans.push_back({at + span.start, at + span.end, span.kind, span.value});
     });
     if (out.styles.empty()) out.styles.emplace_back();
     return out;

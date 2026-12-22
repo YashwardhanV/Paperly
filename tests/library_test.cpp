@@ -247,6 +247,63 @@ void settingsAndInfo(const fs::path& path) {
     check(facts.versions >= 1 && !facts.created.empty() && facts.created <= facts.edited,"note facts");
 }
 
+void noteLinks(const fs::path& path) {
+    Store store(path);
+    auto target = store.save(Note{0,0,"t","Trees\n","Trees"},"t1");
+    const auto book = store.organize(0,{Mutation::create,0,"Java"});
+    const auto value = std::to_string(target.id);
+    Note a{0,0,"a","See Trees twice: Trees\n","See Trees twice: Trees"};
+    a.spans = {{4,9,SpanKind::link,value},{17,22,SpanKind::link,value}};
+    a = store.save(a,"a1");
+    Note b{0,0,"b","Also Trees\n","Also Trees"};
+    b.spans = {{5,10,SpanKind::link,value}};
+    b = store.save(b,"b1");
+    store.organize(b.id,{Mutation::move,book});
+    // Only links count: other marks, and text that holds the same digits, do not.
+    Note plain{0,0,"p",value + "\n",value};
+    plain.spans = {{0,1,SpanKind::strong,{}}};
+    store.save(plain,"p1");
+    const auto ask = [&](NoteId id) { LibraryQuery q; q.linksOf = id; return browse(path,q); };
+    auto page = ask(target.id);
+    check(page.hits.size() == 2 && page.hits[0].note == b.id && page.hits[0].book == "Java" && page.hits[1].note == a.id &&
+          page.hits[1].title == a.title && !page.more && page.targets.empty() && page.books.empty(),"backlinks, newest first, once a note");
+    page = ask(a.id);
+    check(page.targets.size() == 1 && page.targets[0].id == target.id && page.targets[0].title == "Trees" && page.hits.empty(),"targets");
+    // A backup, restored into another library.
+    const auto file = path/"copy.sqlite3";
+    store.backup(file);
+    fs::create_directories(path/"other");
+    { Store other(path/"other"); }
+    Store::restore(path/"other",file);
+    LibraryQuery restored;
+    restored.linksOf = target.id;
+    check(browse(path/"other",restored).hits.size() == 2,"links survive backup and restore");
+    // Renaming, moving and saving the target keeps every link.
+    store.organize(target.id,{Mutation::renameNote,0,"Binary trees"});
+    store.organize(target.id,{Mutation::move,book});
+    check(ask(a.id).targets.at(0).title == "Binary trees" && ask(target.id).hits.size() == 2,"a rename and a move keep links");
+    // A checkpoint, a change, and the restored version.
+    store.checkpoint(a.id);
+    const auto versions = store.revisions(a.id);
+    a = store.load(a.id).value();
+    a.body = "Nothing\n"; a.title = "Nothing"; a.spans.clear();
+    a.blocks.clear(); a.styles.clear();
+    a = store.save(a,"a2");
+    check(ask(target.id).hits.size() == 1,"a removed link leaves with the save");
+    a = store.restoreVersion(a.id,versions.at(0).id,"a-back");
+    check(a.spans.size() == 2 && a.spans[0].value == value && ask(target.id).hits.size() == 2,"a restored version has its links");
+    store.trash(b.id,true);
+    check(ask(target.id).hits.size() == 1,"a note in Trash is not a backlink");
+    store.trash(target.id,true);
+    check(ask(a.id).targets.at(0).trashed && linkTarget(path,target.id).trashed && !linkTarget(path,target.id).gone,"target in Trash");
+    store.purge(target.id);
+    check(ask(a.id).targets.at(0).gone && linkTarget(path,target.id).gone && linkTarget(path,0).gone,"target gone");
+    // A note that links to itself is not its own backlink.
+    a.spans = {{4,9,SpanKind::link,std::to_string(a.id)}};
+    a = store.save(a,"a3");
+    check(ask(a.id).hits.empty() && ask(a.id).targets.size() == 1,"self link");
+}
+
 int main() {
     const auto path = fs::temp_directory_path()/("paperly-library-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -255,6 +312,7 @@ int main() {
         paging(path/"pages");
         listing(path/"listing");
         settingsAndInfo(path/"settings");
+        noteLinks(path/"links");
         fs::remove_all(path);
         std::cout << "Library navigation, annotations, search, paging, notebook paper and note facts passed\n";
     } catch (const std::exception& e) {

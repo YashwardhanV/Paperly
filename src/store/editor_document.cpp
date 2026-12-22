@@ -33,6 +33,10 @@ std::vector<InlineSpan> rebase(std::vector<InlineSpan> spans, TextRange range, i
             span.start += delta;
             span.end += delta;
             result.push_back(std::move(span));
+        } else if (span.kind == SpanKind::link && !inserted && span.start < range.start && span.end > range.end) {
+            // A link stays one link when text inside it is deleted.
+            span.end += delta;
+            result.push_back(std::move(span));
         } else {
             if (span.start < range.start) result.push_back({span.start, range.start, span.kind, span.value});
             if (span.end > range.end) {
@@ -285,6 +289,39 @@ bool EditorDocument::toggle(TextRange selection, SpanKind kind) {
     return true;
 }
 
+bool EditorDocument::link(TextRange selection, const std::string& value) {
+    if (selection.start < 0 || selection.start > selection.end || selection.end > static_cast<int>(text_.size()) ||
+        betweenSurrogates(text_, selection.start) || betweenSurrogates(text_, selection.end)) return false;
+    if (!value.empty() && selection.start == selection.end) return false;
+    std::vector<InlineSpan> next;
+    bool touched = false;
+    for (const auto& span : spans_) {
+        const bool overlaps = selection.start == selection.end ? span.start < selection.start && span.end > selection.start :
+                              span.start < selection.end && span.end > selection.start;
+        if (span.kind != SpanKind::link || !overlaps) {
+            next.push_back(span);
+            continue;
+        }
+        touched = true;
+        if (value.empty()) continue;
+        if (span.start < selection.start) next.push_back({span.start, selection.start, span.kind, span.value});
+        if (span.end > selection.end) next.push_back({selection.end, span.end, span.kind, span.value});
+    }
+    if (value.empty() && !touched) return false;
+    if (!value.empty()) next.push_back({selection.start, selection.end, SpanKind::link, value});
+    formatHistory(selection);
+    spans_ = std::move(next);
+    return true;
+}
+
+const InlineSpan* EditorDocument::linkAt(TextRange range) const {
+    const bool caret = range.start == range.end;
+    for (const auto& span : spans_)
+        if (span.kind == SpanKind::link && (caret ? span.start < range.start && span.end > range.start :
+                                                    span.start <= range.start && span.end >= range.end)) return &span;
+    return nullptr;
+}
+
 bool EditorDocument::toggleDone(TextRange range, TextRange selection) {
     if (styles_.empty()) return false;
     const auto first = blockAt(range.start), last = lastSelected(range);
@@ -385,6 +422,10 @@ int EditorDocument::convert(const Shortcut& shortcut, TextRange selection) {
         if (cuts.size() < 2 || from >= to) return -1;
         spans.push_back({from, to, *shortcut.kind, {}});
     }
+    if (!shortcut.link.empty()) {
+        if (!inserted) return -1;
+        spans.push_back({range.start, range.start + inserted, SpanKind::link, shortcut.link});
+    }
     auto annotations = annotations_;
     for (auto& a : annotations) if (a.at >= 0) a.at = map(a.at);
     const std::vector<BlockId> none;
@@ -456,7 +497,10 @@ bool EditorDocument::replace(TextRange range, const std::u16string& text, TextRa
     }
     const bool contiguous = typing_ && typing && range.start == range.end && !undo_.empty() &&
                             undo_.back().text.empty() && undo_.back().range.end == range.start;
+    // Typing inside a link changes its text, not where it leads.
+    std::optional<InlineSpan> link;
     if (typing && range.start == range.end) {
+        if (const auto* inside = linkAt(range)) link = *inside;
         for (const auto& span : spans_) {
             if (span.kind != SpanKind::link && span.start < range.start && span.end > range.start)
                 inlineMask |= 1u << static_cast<unsigned>(span.kind);
@@ -467,6 +511,13 @@ bool EditorDocument::replace(TextRange range, const std::u16string& text, TextRa
     const auto end = inverse.range.end;
     if (role) {
         for (auto i = blockAt(range.start); i <= lastSelected({range.start, end}); ++i) styles_[i] = {*role};
+    }
+    if (link) {
+        std::erase_if(spans_, [&](const InlineSpan& span) {
+            return span.kind == SpanKind::link && span.start >= link->start && span.end <= link->end + end - range.start;
+        });
+        link->end += end - range.start;
+        spans_.push_back(std::move(*link));
     }
     if (end > range.start) {
         for (int k = 0; k < 3; ++k) {

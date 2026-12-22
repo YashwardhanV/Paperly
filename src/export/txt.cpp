@@ -13,7 +13,17 @@ void render(Book& book) {
             if(b.question) out<<nl<<"Question "<<b.number<<". ";
             else if(b.number>1) out<<nl;
             if(b.style.role==Role::task) out<<(b.style.done?"[x] ":"[ ] ");
-            out<<b.text;
+            std::size_t at=0;
+            for(const auto& span:b.spans) {
+                if(span.kind!=SpanKind::link) continue;
+                // [[Title]], after the link's text when that is something else.
+                const auto shown=b.text.substr(span.start,span.end-span.start);
+                out<<std::string_view(b.text).substr(at,span.start-at);
+                if(!span.value.empty() && span.value!=shown) out<<shown<<" [["<<span.value<<"]]";
+                else out<<"[["<<shown<<"]]";
+                at=static_cast<std::size_t>(span.end);
+            }
+            out<<std::string_view(b.text).substr(at);
         });
     }
     const auto bytes=out.tellp();

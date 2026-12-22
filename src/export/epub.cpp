@@ -33,7 +33,13 @@ std::string inlineText(const Block& block) {
     std::array<int,4> active{};
     std::string out;
     int first=0;
+    std::size_t link=0;     // Links are in order and never overlap.
     for(const auto& [end,delta]:changes) {
+        while(link<block.spans.size() && (block.spans[link].kind!=SpanKind::link || block.spans[link].end<=first)) ++link;
+        const int chapter=active[3] && link<block.chapters.size()?block.chapters[link]:0;
+        // A note outside this book has no place to lead to.
+        if(chapter) out+="<a href=\"c"+std::to_string(chapter)+"p1.xhtml#c"+std::to_string(chapter)+"\">";
+        else if(active[3]) out+="<u>";
         if(active[0]) out+="<em>";
         if(active[1]) out+="<strong>";
         if(active[2]) out+="<mark>";
@@ -41,6 +47,8 @@ std::string inlineText(const Block& block) {
         if(active[2]) out+="</mark>";
         if(active[1]) out+="</strong>";
         if(active[0]) out+="</em>";
+        if(chapter) out+="</a>";
+        else if(active[3]) out+="</u>";
         for(int i=0;i<4;++i) active[i]+=delta[i];
         first=end;
     }

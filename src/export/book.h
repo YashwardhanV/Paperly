@@ -25,8 +25,9 @@ struct Block {
     int number{};
     BlockStyle style{};
     std::string text;
-    std::vector<InlineSpan> spans; // UTF-8 byte ranges in staging
+    std::vector<InlineSpan> spans; // UTF-8 byte ranges in staging. A link's value is its note's title.
     bool question{};
+    std::vector<int> chapters{};     // For each span: the chapter a link leads to, or 0.
 };
 
 // Preserve authored runs and alignment when the first line also serves as the title.

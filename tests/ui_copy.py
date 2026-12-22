@@ -11,7 +11,7 @@ from pathlib import Path
 
 from capture import EDITOR, WM_COMMAND, Harness, get_item, logical, send, state, text, until
 from library_ui import focus
-from ui_chrome import VK_END, VK_RETURN, command, modern, press, seed_study
+from ui_chrome import VK_END, VK_RETURN, command, marks, modern, press, seed_study
 from ui_editor import BUBBLE, COPY_MARKDOWN, EM_SETSEL, NEW_PAGE, popup, save, type_text, typed
 from ui_library import parts, select_title, size, titles
 
@@ -110,7 +110,12 @@ def journey(h, results):
     results["open note"] = "unsaved text, a selection, the bubble and an empty note"
     save(h, frame)
 
-    # 4. Covered answers are not copied in revision.
+    # 4. Covered answers are not copied in revision. The save's refresh of the list comes first: without
+    #    focus, which this station cannot give the list, it moves the selection back to the open note.
+    def refreshed():
+        trace = [mark for _, mark in marks(h, "")]
+        return "LibraryViewUpdated" in trace[len(trace) - trace[::-1].index("SaveAcknowledged"):]
+    until(refreshed, "the list after the save")
     select_title(app, notes, "Collections Framework")
     command(frame, OPEN_ROW)
     until(lambda: logical(text(editor)).startswith("Collections Framework"), "open the study note")

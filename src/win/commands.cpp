@@ -14,6 +14,7 @@ bool whenConflict(const CommandState& s) { return s.conflict; }
 bool whenNestable(const CommandState& s) { return s.canNest; }
 bool whenNested(const CommandState& s) { return s.canUnnest; }
 bool whenInTask(const CommandState& s) { return s.inTask; }
+bool whenInLink(const CommandState& s) { return s.inLink; }
 bool whenInCode(const CommandState& s) { return s.inCode; }
 
 constexpr unsigned library = normalOnly;
@@ -181,6 +182,9 @@ constexpr CommandInfo table[] = {
      {}, modern, nullptr},
     {reviewCommand, Menu::none, L"Review", L"Review due questions", L"spaced study quiz cards remember", {}, modern, nullptr},
     // chrome=new U6.
+    {linkCommand, Menu::none, L"&Link to note...", L"Link to note", L"wiki backlink connect reference [[", {}, modern | normalOnly, nullptr},
+    {unlinkCommand, Menu::none, L"Remove lin&k", L"Remove link", L"unlink note", {}, modern | normalOnly, whenInLink},
+    {openLinkCommand, Menu::none, L"&Open linked note", L"Open linked note", L"follow link go", {}, modern | normalOnly, whenInLink},
     {copyForAi, Menu::none, L"Copy for &AI", L"Copy for AI", L"md markdown clipboard chat claude chatgpt notebook source",
      {}, modern, nullptr},
     {rowCopyMarkdown, Menu::none, L"Copy as Mar&kdown", L"Copy note as Markdown", L"", {}, row, nullptr},

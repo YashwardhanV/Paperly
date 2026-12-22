@@ -17,6 +17,7 @@ constexpr ToolItem bubbleItems[]{
     {boldCommand, Icon::bold, L"Bold", true},
     {italicCommand, Icon::italic, L"Italic", true},
     {highlightCommand, Icon::highlight, L"Highlight", true},
+    {linkCommand, Icon::link, L"Link to note", true},
     {},
     {ribbon, Icon::ribbon, L"Add ribbon"},
     {question, Icon::question, L"Ask a question"},
@@ -78,9 +79,10 @@ void Bubble::layout() {
 void Bubble::quick(bool value) {
     if (quick_ == value || !window_) return;
     quick_ = value;
+    strip_.hidden(linkCommand, value);
     strip_.hidden(ribbon, value);
     strip_.hidden(question, value);
-    strip_.hiddenAt(6, value);
+    strip_.hiddenAt(7, value);
 }
 
 void Bubble::state(const FormatState& value) {
@@ -88,6 +90,7 @@ void Bubble::state(const FormatState& value) {
     strip_.checked(boldCommand, value.strong);
     strip_.checked(italicCommand, value.emphasis);
     strip_.checked(highlightCommand, value.highlight);
+    strip_.checked(linkCommand, value.link);
 }
 
 void Bubble::show(POINT above, POINT below, const RECT& bounds, bool keyboard) {

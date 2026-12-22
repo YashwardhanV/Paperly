@@ -1,6 +1,6 @@
 #pragma once
 // The selection bubble (U3, board 8): a small bar above a mouse selection with Bold, Italic,
-// Highlight, Ribbon, Ask a question and Copy as Markdown. It is a non-activating popup, so
+// Highlight, Link to note, Ribbon, Ask a question and Copy as Markdown. It is a non-activating popup, so
 // Rich Edit keeps keyboard focus. Ctrl+. opens it from the keyboard: Left and Right move
 // between its buttons, Enter runs one and Esc closes it.
 

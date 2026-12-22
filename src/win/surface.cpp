@@ -259,7 +259,13 @@ void Surface::project(HWND editor, const EditorDocument& doc, std::size_t first,
         switch (span.kind) {
         case SpanKind::strong: format.dwMask = format.dwEffects = CFM_BOLD; break;
         case SpanKind::emphasis: format.dwMask = format.dwEffects = CFM_ITALIC; break;
-        case SpanKind::link: format.dwMask = format.dwEffects = CFM_UNDERLINE; break;
+        case SpanKind::link: {
+            const bool dead = std::ranges::find(lost, span.value) != lost.end();
+            format.dwMask = CFM_UNDERLINE | CFM_COLOR | (dead ? CFM_STRIKEOUT : 0);
+            format.dwEffects = CFE_UNDERLINE | (dead ? CFE_STRIKEOUT : 0);
+            format.crTextColor = contrast ? GetSysColor(dead ? COLOR_GRAYTEXT : COLOR_HOTLIGHT) : dead ? secondary : accent;
+            break;
+        }
         case SpanKind::highlight:
             if (contrast) format.dwMask = format.dwEffects = CFM_UNDERLINE;
             else {

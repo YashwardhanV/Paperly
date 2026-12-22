@@ -5,6 +5,7 @@
 #include "text.h"
 #include <algorithm>
 #include <chrono>
+#include <map>
 
 namespace paperly::publishing {
 sql::Connection pin(const fs::path& profile) {
@@ -49,7 +50,7 @@ void snapshot(sqlite3* reader,const fs::path& root,const Options& opt,std::atomi
         CREATE TABLE options(version,format,questions,lf,letter,dark,ruled,handwriting,notebook,title,author,locale,id);
         CREATE TABLE chapters(seq INTEGER PRIMARY KEY,id UNIQUE,rev,title,appearance);
         CREATE TABLE paragraphs(chapter,seq,block,role,alignment,depth,body,PRIMARY KEY(chapter,seq)) WITHOUT ROWID;
-        CREATE TABLE runs(chapter,seq,start,stop,kind);
+        CREATE TABLE runs(chapter,seq,start,stop,kind,target,name);
         CREATE INDEX run_order ON runs(chapter,seq,start);
         CREATE TABLE questions(chapter,seq,offset,label);
         CREATE INDEX question_order ON questions(chapter,seq);
@@ -63,7 +64,11 @@ void snapshot(sqlite3* reader,const fs::path& root,const Options& opt,std::atomi
     opts.next();
     Statement chapter(out,"INSERT INTO chapters VALUES(?,?,?,?,?)");
     Statement paragraph(out,"INSERT INTO paragraphs VALUES(?,?,?,?,?,?,?)");
-    Statement run(out,"INSERT INTO runs VALUES(?,?,?,?,?)");
+    // A link (kind 3) has its note's chapter, 0 outside this export, and the title the note has now.
+    Statement run(out,"INSERT INTO runs VALUES(?,?,?,?,?,?,?)");
+    Statement linked(reader,"SELECT coalesce(manual_title,derived_title) FROM notes WHERE id=?");
+    std::map<std::string,int> chapterOf;
+    for(const auto id:opt.order) chapterOf.emplace(std::to_string(id),static_cast<int>(chapterOf.size())+1);
     Statement question(out,"INSERT INTO questions VALUES(?,?,?,?)");
     Statement estimate(reader,"SELECT sum(length(cast(text_utf8 AS blob))),count(*) FROM blocks WHERE note_id=?");
     std::uint64_t bytes=0;
@@ -110,6 +115,15 @@ void snapshot(sqlite3* reader,const fs::path& root,const Options& opt,std::atomi
                 for(;span!=n.spans.end() && span->start<limit;++span) {
                     run.bind(1,index); run.bind(2,seq); run.bind(3,byteAt.at(span->start-offset));
                     run.bind(4,byteAt.at(span->end-offset)); run.bind(5,static_cast<int>(span->kind));
+                    int target=0;
+                    std::string name;
+                    if(span->kind==SpanKind::link) {
+                        if(const auto found=chapterOf.find(span->value);found!=chapterOf.end()) target=found->second;
+                        linked.bind(1,span->value);
+                        if(linked.next()) name=linked.string(0);
+                        linked.reset();
+                    }
+                    run.bind(6,target); run.bind(7,name);
                     run.next(); run.reset();
                 }
             }

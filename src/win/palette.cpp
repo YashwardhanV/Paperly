@@ -61,6 +61,9 @@ Icon commandIcon(UINT id) {
     case saveCommand: return Icon::check;
     case checklistCommand:
     case toggleTaskCommand: return Icon::checklist;
+    case linkCommand:
+    case unlinkCommand:
+    case openLinkCommand:
     case sourceCommand: return Icon::link;
     case settingsCommand: return Icon::settings;
     case noteInfoCommand: return Icon::info;

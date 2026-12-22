@@ -28,6 +28,8 @@ struct Shortcut {
     std::optional<SpanKind> kind{};
     // For a task: already done.
     bool done{};
+    // The note that insert links to, as a link span's value (U6).
+    std::string link{};
 };
 
 // Text with its formatting: one style per line, and spans at offsets in text.
@@ -50,6 +52,11 @@ public:
                  std::optional<Role> role = {}, unsigned inlineMask = 0);
     bool format(TextRange selection, BlockStyle value, bool setRole, bool setAlignment, int nest = 0);
     bool toggle(TextRange selection, SpanKind kind);
+    // Links the selected text to value, a note's id as text (U6). An empty value removes every link
+    // the selection touches, whole. False when nothing changes.
+    bool link(TextRange selection, const std::string& value);
+    // The link that holds all of range, or nullptr. A caret at either end of a link is outside it.
+    const InlineSpan* linkAt(TextRange range) const;
     // Marks the tasks in range done, or not done when they all are. selection is what undo
     // brings back: a click on a box leaves the caret where it was. False without a task.
     bool toggleDone(TextRange range, TextRange selection);

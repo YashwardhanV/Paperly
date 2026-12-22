@@ -247,8 +247,14 @@ void checkEnabled() {
 // U1 exit gate: every command the palette lists is findable by its own title,
 // ranked first, and the modern keys only add chords without changing classic ones.
 void checkPalette() {
-    const CommandState normal{false, true, true, true, true, true, true, true};
-    const CommandState quick{true, true, true, true, true, true, true, true};
+    const CommandState normal{false, true, true, true, true, true, true, true, true};
+    const CommandState quick{true, true, true, true, true, true, true, true, true};
+    for (const auto id : {linkCommand, unlinkCommand, openLinkCommand}) {
+        auto outside = normal;
+        outside.inLink = false;
+        require(commandAvailable(*lookupCommand(id), normal) && !commandAvailable(*lookupCommand(id), quick), "links outside Quick Note");
+        require(commandAvailable(*lookupCommand(id), outside) == (id == linkCommand), "open and remove need a link");
+    }
     std::set<std::wstring> titles;
     std::size_t listed{};
     for (const auto& command : commandTable()) {

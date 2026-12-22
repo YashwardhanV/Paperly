@@ -1,4 +1,5 @@
 #include "popovers.h"
+#include "links_view.h"
 #include "surface.h"
 #include "text.h"
 #include "uia.h"
@@ -66,6 +67,8 @@ protected:
     virtual void drawRow(Sheet& sheet, Canvas& canvas, int index, const RECT& area, bool selected, bool focused) = 0;
     virtual int rowDip() const { return 36; }
     virtual void selected(Sheet&) {}
+    // True when the content replaced its rows with those for text, instead of having names filtered.
+    virtual bool search(const std::wstring&) { return false; }
 
     void makeControls(Sheet& sheet, int filterId, int listId, const wchar_t* cue, const wchar_t* listName) {
         filter_ = sheet.child(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, filterId);
@@ -79,8 +82,10 @@ protected:
     }
 
     void refilter(Sheet& sheet) {
-        const auto needle = folded(fieldText(filter_));
-        const int previous = chosen();
+        const auto text = fieldText(filter_);
+        const bool searched = search(text);
+        const auto needle = searched ? std::wstring() : folded(text);
+        const int previous = searched ? -1 : chosen();
         shown_.clear();
         for (int i = 0; i < total(); ++i)
             if (needle.empty() || folded(name(i)).find(needle) != std::wstring::npos) shown_.push_back(i);
@@ -270,6 +275,63 @@ private:
     HWND note_{};
 };
 
+// ---- Link to note ------------------------------------------------------------------------
+class LinkContent : public FilteredList {
+public:
+    LinkContent(const std::function<std::vector<Hit>(const std::wstring&)>& find, std::wstring seed)
+        : find_(find), seed_(std::move(seed)) {}
+    std::optional<Hit> result;
+
+    void create(Sheet& sheet) override {
+        makeControls(sheet, linkFilterId, linkListId, L"Search note titles", L"Notes");
+        if (seed_.empty() || find_(seed_).empty()) return;
+        SetWindowTextW(filter_, seed_.c_str());
+        SendMessageW(filter_, EM_SETSEL, 0, -1);
+        refilter(sheet);
+    }
+    int height(Sheet& sheet, int) override { return sheet.d(36 + 8 + 6 * 44 + 2); }
+    void layout(Sheet& sheet, const RECT& body) override {
+        sheet.place(filter_, {body.left, body.top, body.right, body.top + sheet.d(36)});
+        placeList(sheet, {body.left - sheet.d(2), body.top + sheet.d(44), body.right + sheet.d(2), body.bottom});
+    }
+    bool closing(Sheet&, int id) override {
+        if (id != IDOK) return true;
+        const int index = chosen();
+        if (index < 0) return false;
+        result = notes_[static_cast<std::size_t>(index)];
+        return true;
+    }
+
+protected:
+    bool search(const std::wstring& text) override {
+        notes_ = find_(text);
+        return true;
+    }
+    int total() const override { return static_cast<int>(notes_.size()); }
+    int rowDip() const override { return 44; }
+    static std::wstring book(const Hit& note) { return note.notebook == 1 ? std::wstring(L"Inbox") : fromUtf8(note.book); }
+    std::wstring name(int index) const override {
+        const auto& note = notes_[static_cast<std::size_t>(index)];
+        return shownTitle(note.title) + L", " + book(note);
+    }
+    void drawRow(Sheet& sheet, Canvas& c, int index, const RECT& area, bool selected, bool focused) override {
+        const auto& t = sheet.theme();
+        const auto& note = notes_[static_cast<std::size_t>(index)];
+        constexpr UINT line = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+        const int d = sheet.d(1);
+        rowBack(sheet, c, area, selected, focused);
+        c.text(shownTitle(note.title), {area.left + 12 * d, area.top + 4 * d, area.right - 10 * d, area.top + 24 * d},
+               sheet.fonts().body, selected ? t.selectedInk : t[Token::ink], line);
+        c.text(book(note), {area.left + 12 * d, area.top + 23 * d, area.right - 10 * d, area.bottom - 3 * d},
+               sheet.fonts().meta, selected && t.contrast() ? t.selectedInk : t[Token::inkSecondary], line);
+    }
+
+private:
+    const std::function<std::vector<Hit>(const std::wstring&)>& find_;
+    std::wstring seed_;
+    std::vector<Hit> notes_;
+};
+
 // ---- Custom font… ------------------------------------------------------------------------
 class FontContent : public FilteredList {
 public:
@@ -453,6 +515,20 @@ NoteId moveSheet(const SheetEnv& env, const std::vector<Notebook>& books, NoteId
     }
     sheet.buttons({{IDCANCEL, L"Cancel", ButtonLook::secondary}, {IDOK, L"Move", ButtonLook::primary}}, IDOK);
     return sheet.run() == IDOK ? content.result : 0;
+}
+
+std::optional<Hit> linkSheet(const SheetEnv& env, const std::function<std::vector<Hit>(const std::wstring&)>& search,
+                             const std::wstring& seed, std::optional<RECT> anchor) {
+    LinkContent content(search, seed);
+    Sheet sheet(env, content, L"Link to note", anchor ? SheetKind::popover : SheetKind::modal);
+    sheet.width(anchor ? 360 : 420);
+    if (anchor) {
+        sheet.anchor(*anchor);
+        sheet.footerHeight(52);
+    }
+    sheet.buttons({{IDCANCEL, L"Cancel", ButtonLook::secondary}, {IDOK, L"Link", ButtonLook::primary}}, IDOK);
+    if (sheet.run() != IDOK) return std::nullopt;
+    return content.result;
 }
 
 std::optional<std::wstring> fontSheet(const SheetEnv& env, const std::wstring& current, std::optional<RECT> anchor) {

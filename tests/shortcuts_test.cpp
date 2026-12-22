@@ -266,6 +266,41 @@ void checkHistoryLimits() {
     std::printf("History: %d groups retained after %d shortcuts, %zu bytes\n", steps, converted, doc.undoBytes());
 }
 
+void checkLinks() {
+    // [[tre becomes a link in one step, and undo gives the typed text back.
+    EditorDocument doc;
+    doc.reset(u"see [[tre now", {}, {{0, 13, SpanKind::strong, {}}});
+    Shortcut insert{{{4, 9}}, u"Trees"};
+    insert.link = "7";
+    require(doc.convert(insert, {9, 9}) == 9 && doc.text() == u"see Trees now", "link inserted");
+    const auto* link = doc.linkAt({6, 6});
+    require(link && link->start == 4 && link->end == 9 && link->value == "7", "link span");
+    require(!doc.linkAt({4, 4}) && !doc.linkAt({9, 9}) && doc.linkAt({4, 9}) && !doc.linkAt({3, 6}), "ends are outside");
+    require(doc.marked({0, 13}, SpanKind::strong), "bold goes on through the link");
+    TextRange selection{};
+    require(doc.undo(selection) && doc.text() == u"see [[tre now" && !doc.linkAt({6, 6}) && selection.start == 9, "undo a link");
+    require(doc.redo(selection) && doc.linkAt({6, 6}), "redo a link");
+    // Typing and deleting inside keep one link; typing at its ends is outside it.
+    require(doc.replace({6, 6}, u"x", {6, 6}, true), "type inside");
+    link = doc.linkAt({6, 6});
+    require(link && link->start == 4 && link->end == 10 && link->value == "7", "a typed letter joins the link");
+    doc.replace({6, 7}, u"", {7, 7});
+    link = doc.linkAt({6, 6});
+    require(link && link->start == 4 && link->end == 9, "a deleted letter leaves one link");
+    doc.replace({9, 9}, u"!", {9, 9}, true);
+    doc.replace({4, 4}, u"(", {4, 4}, true);
+    link = doc.linkAt({7, 7});
+    require(link && link->start == 5 && link->end == 10, "text at the ends stays outside");
+    // Link a selection, replace part of it, remove it. Each is one undo step.
+    doc.reset(u"one two three");
+    require(!doc.link({4, 4}, "7") && !doc.link({4, 7}, ""), "nothing to link or remove");
+    require(doc.link({4, 13}, "7") && doc.link({8, 13}, "8"), "link a selection");
+    require(doc.linkAt({4, 7})->value == "7" && doc.linkAt({8, 13})->value == "8" && !doc.linkAt({4, 13}), "the newer link wins");
+    require(doc.link({9, 9}, "") && !doc.linkAt({8, 13}) && doc.linkAt({4, 7}), "remove at the caret");
+    require(doc.undo(selection) && doc.linkAt({8, 13}) && doc.undo(selection) && doc.linkAt({4, 13}), "undo link changes");
+    require(doc.text() == u"one two three", "links leave the text alone");
+}
+
 void checkMarkdown() {
     EditorDocument doc;
     doc.reset(u"Java Notes\nCollections\nList keeps order\nnested\nA quote\nint x = 1;\nreturn x;\nEnd **star**",
@@ -297,6 +332,7 @@ int main() {
     checkInline();
     checkTasks();
     checkCodeAndFence();
+    checkLinks();
     checkPreserved();
     checkHistoryLimits();
     checkMarkdown();

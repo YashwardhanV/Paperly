@@ -16,6 +16,8 @@ void verify(const fs::path& base) {
     b.styles={{Role::task,Alignment::start,1,true}};
     b=store.save(b,"save-two");
     auto c=store.save(Note{0,0,"third","Three","C"},"save-three");
+    b.spans={{0,1,SpanKind::link,std::to_string(a.id)},{1,2,SpanKind::link,std::to_string(c.id)},{2,3,SpanKind::link,"999"}};
+    b=store.save(b,"save-links");
     store.trash(c.id,true);
     const auto selected=list(base,1,a.id);
     require(selected.entries.size()==2 && selected.entries[0].detached.size()==1);
@@ -39,8 +41,13 @@ void verify(const fs::path& base) {
     require(titles.next() && titles.string(0)=="B" && titles.number(1)==b.revision && !titles.next());
     Statement text(db.get(),"SELECT body,role,depth FROM paragraphs WHERE chapter=2");
     require(text.next() && text.string(0)=="Two" && text.number(1)==lastRoleCode && text.number(2)==1);
-    Statement span(db.get(),"SELECT start,stop FROM runs");
+    Statement span(db.get(),"SELECT start,stop FROM runs WHERE kind=1");
     require(span.next() && span.number(0)==5 && span.number(1)==9);
+    // Links name the note as this export sees it, and its chapter when it has one.
+    Statement links(db.get(),"SELECT chapter,start,stop,target,name FROM runs WHERE kind=3 ORDER BY chapter,start");
+    require(links.next() && links.number(0)==2 && links.number(1)==0 && links.number(2)==1 && links.number(3)==1 && links.string(4)=="A");
+    require(links.next() && links.number(1)==1 && links.number(3)==0 && links.string(4)=="C");
+    require(links.next() && links.number(1)==2 && links.number(3)==0 && links.string(4).empty() && !links.next());
     const auto dest=base/"previous.txt", source=base/"result";
     std::ofstream(dest)<<"previous";
     std::ofstream(source)<<std::string(200000,'z');

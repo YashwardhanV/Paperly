@@ -16,7 +16,7 @@ namespace paperly {
 struct FormatState {
     Role role{};
     Alignment alignment{};
-    bool emphasis{}, strong{}, highlight{};
+    bool emphasis{}, strong{}, highlight{}, link{};
     bool canNest{}, canUnnest{};
     bool operator==(const FormatState&) const = default;
 };

@@ -26,13 +26,17 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - The switch, scroll-memory and Narrator-row gates pass in Release.
   - Keyboard actions pass except Pin, which moves to U6. Copy as Markdown arrived in U3 (selection or whole note); the row menu entry waits for U6.
   - Tick U2 after Pin and a high-contrast check of focus rectangles.
-  - Deferred to U4–U6: the Today, Ribbons, Review and Settings rows, and drag to reorder or move.
+  - Settings and dragging a note to a notebook arrived in U4. Deferred to U5–U6: the Today, Ribbons and Review rows, and drag to reorder.
 - [x] **U3 Editor chrome and easier writing**, committed with U1 and U2 on `ui/u1-titlebar-palette`. Done 20 December 2026.
   - Built: the format toolbar, paper styles, format as you type, the slash menu, the selection bubble, code block chips, margin chips, quiet saving and hiding the toolbar while typing. Evidence is in [progress](PROGRESS.md#ui-u3).
   - The undo, code-block, focus and typing-budget gates pass, checked by `ui_shortcuts` and `tests/ui_editor.py`.
   - The desktop checks were done by hand on the interactive desktop: Hindi Phonetic composition, Narrator on the toolbar, slash menu and bubble, high contrast, and 150 % and 200 % scaling.
   - Deferred to U6: Checklist in the slash menu and as `[ ] `, Link in the bubble and Link to note in the slash menu.
-- [ ] U4 Sheets instead of dialogs, and Settings. Includes `Sheet`.
+- [ ] **U4 Sheets instead of dialogs, and Settings** on `ui/u4-sheets-settings`.
+  - Built: `Sheet`, confirm and prompt sheets, the Move, Custom font and Note info popovers, inline names in the library, the Export sheet with a live preview, and the Settings page. Evidence is in [progress](PROGRESS.md#ui-u4).
+  - The export, keyboard and dark-mode gates pass, checked by `tests/export_ui.py` and `tests/ui_sheets.py`.
+  - Removing the dialogs from `Paperly.rc` moves to U7, because classic still uses them.
+  - Tick U4 after the desktop checks: Narrator on the sheets, Settings and inline names; high contrast; 150 % and 200 % scaling; dragging a note to a notebook and a chapter in Export with a real pointer; and the fade under Full motion.
 - [ ] U5 Study and spaced review.
 - [ ] U6 New features.
 - [ ] U7 Feedback, first run, cleanup and release.

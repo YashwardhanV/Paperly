@@ -10,6 +10,8 @@
 
 namespace paperly {
 namespace {
+constexpr wchar_t choiceProperty[] = L"Paperly.Choice";
+
 int CALLBACK found(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM state) {
     *reinterpret_cast<bool*>(state) = true;
     return 0;
@@ -110,6 +112,8 @@ std::wstring capitals(std::wstring text) {
     return text;
 }
 
+bool ChromeButton::isChoice(HWND button) { return button && GetPropW(button, choiceProperty) != nullptr; }
+
 ChromeButton::~ChromeButton() {
     if (window_ && IsWindow(window_)) RemoveWindowSubclass(window_, proc, reinterpret_cast<UINT_PTR>(this));
 }
@@ -141,8 +145,13 @@ void ChromeButton::adopt(HWND button, ButtonLook look, std::optional<Icon> icon,
     SetWindowLongW(button, GWL_STYLE, (style & ~BS_TYPEMASK) | BS_OWNERDRAW);
     SetWindowSubclass(button, proc, reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this));
     canvas_.attach(button);
-    if (look == ButtonLook::chip) {
+    if (look == ButtonLook::segment || look == ButtonLook::card || look == ButtonLook::toggle || look == ButtonLook::check)
+        SetPropW(button, choiceProperty, reinterpret_cast<HANDLE>(1));
+    if (look == ButtonLook::chip || look == ButtonLook::segment || look == ButtonLook::card) {
         setRole(button, ROLE_SYSTEM_RADIOBUTTON);
+        setState(button, STATE_SYSTEM_FOCUSABLE | (on_ ? STATE_SYSTEM_CHECKED : 0));
+    } else if (look == ButtonLook::toggle || look == ButtonLook::check) {
+        setRole(button, ROLE_SYSTEM_CHECKBUTTON);
         setState(button, STATE_SYSTEM_FOCUSABLE | (on_ ? STATE_SYSTEM_CHECKED : 0));
     }
     InvalidateRect(button, nullptr, FALSE);
@@ -177,10 +186,14 @@ int ChromeButton::preferredWidth(const ChromeFonts& fonts) const {
     const auto dpi = fonts.dpi ? fonts.dpi : 96;
     const auto d = [dpi](int v) { return scaled(v, dpi); };
     if (look_ == ButtonLook::icon) return d(30);
-    int width = d(look_ == ButtonLook::chip ? 24 : 20);
+    if (look_ == ButtonLook::toggle) return d(40);
+    int width = d(look_ == ButtonLook::chip || look_ == ButtonLook::segment ? 28 : look_ == ButtonLook::check ? 26 :
+                  look_ == ButtonLook::secondary || look_ == ButtonLook::danger ? 32 : 20);
     if (icon_) width += d(22);
     if (const auto dc = GetDC(window_)) {
-        const auto old = SelectObject(dc, look_ == ButtonLook::primary || look_ == ButtonLook::caption ? fonts.strong : fonts.body);
+        const bool strong = look_ == ButtonLook::primary || look_ == ButtonLook::caption || look_ == ButtonLook::danger ||
+                            (look_ == ButtonLook::segment && on_);
+        const auto old = SelectObject(dc, strong ? fonts.strong : fonts.body);
         SIZE size{};
         if (!label_.empty()) GetTextExtentPoint32W(dc, label_.c_str(), static_cast<int>(label_.size()), &size);
         width += size.cx;
@@ -215,12 +228,123 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
     COLORREF ink = disabled ? t[Token::inkSecondary] : t[Token::ink];
     COLORREF secondary = t[Token::inkSecondary];
     HFONT text = fonts.body;
+    const COLORREF ringColor = t.contrast() ? t[Token::ink] : t[Token::accent];
+    switch (look_) {
+    case ButtonLook::segment: {
+        // The choice sits on the container's track; on, it is a raised card.
+        c.fillRound(all, 0.f, segmentTrack(t));
+        RECT face = all;
+        InflateRect(&face, -1, -1);
+        const float r = static_cast<float>(d(6));
+        if (on_) {
+            c.fillRound(face, r, t.contrast() ? t.selected : t.card);
+            if (!t.contrast()) c.strokeRound(face, r, t.cardRing, 1.f);
+            ink = t.contrast() ? t.selectedInk : t[Token::ink];
+        } else if (hot_ || pressed) c.fillRound(face, r, t.hover);
+        c.text(label_, all, on_ ? fonts.strong : fonts.body, ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        if (focused) c.focusRing(face, r, ringColor, dpi);
+        c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
+        return true;
+    }
+    case ButtonLook::toggle: {
+        const int h = std::min<int>(all.bottom, d(22)), w = std::min<int>(all.right, d(40));
+        const RECT track{(all.right - w) / 2, (all.bottom - h) / 2, (all.right - w) / 2 + w, (all.bottom - h) / 2 + h};
+        const float r = static_cast<float>(h) / 2.f;
+        const int knob = h - d(6) - (on_ ? 0 : d(2));
+        const int knobY = track.top + (h - knob) / 2;
+        if (on_) {
+            c.fillRound(track, r, disabled ? t[Token::inkSecondary] : t.contrast() ? t.selected : t[Token::accent]);
+            const int x = track.right - d(3) - knob;
+            c.fillRound({x, knobY, x + knob, knobY + knob}, static_cast<float>(knob) / 2.f,
+                        t.contrast() ? t.selectedInk : t[Token::onAccent]);
+        } else {
+            c.fillRound(track, r, hot_ ? t.hover : t.card);
+            RECT ring = track;
+            InflateRect(&ring, -1, -1);
+            c.strokeRound(ring, r - 1.f, t[Token::inkSecondary], 1.5f);
+            const int x = track.left + d(4);
+            c.fillRound({x, knobY, x + knob, knobY + knob}, static_cast<float>(knob) / 2.f, t[Token::inkSecondary]);
+        }
+        if (focused) {
+            RECT ring = track;
+            InflateRect(&ring, d(2), d(2));
+            c.focusRing(ring, r + static_cast<float>(d(2)), ringColor, dpi);
+        }
+        c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
+        return true;
+    }
+    case ButtonLook::check: {
+        const int box = d(16);
+        const RECT square{d(2), (all.bottom - box) / 2, d(2) + box, (all.bottom - box) / 2 + box};
+        const float r = static_cast<float>(d(4));
+        if (on_) {
+            c.fillRound(square, r, t.contrast() ? t.selected : t[Token::accent]);
+            c.icon(Icon::check, square.left + d(1), square.top + d(1), box - d(2),
+                   t.contrast() ? t.selectedInk : t[Token::onAccent]);
+        } else {
+            c.fillRound(square, r, hot_ ? t.hover : t.card);
+            RECT ring = square;
+            InflateRect(&ring, -1, -1);
+            c.strokeRound(ring, r, t[Token::inkSecondary], 1.5f);
+        }
+        const RECT label{square.right + d(8), 0, all.right, all.bottom};
+        c.text(label_, label, fonts.body, ink, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        if (focused) c.focusRing(all, static_cast<float>(d(6)), ringColor, dpi);
+        c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
+        return true;
+    }
+    case ButtonLook::card: {
+        RECT face = all;
+        InflateRect(&face, -1, -1);
+        if (on_) {
+            c.fillRound(face, radius, t.contrast() ? t.selected : mix(t.card, t[Token::accent], t.dark() ? 34 : 14));
+            RECT ring = all;
+            InflateRect(&ring, -d(1), -d(1));
+            c.strokeRound(ring, radius, t.contrast() ? t.selectedRing : t[Token::accent], static_cast<float>(d(2)));
+            if (t.contrast()) ink = secondary = t.selectedInk;
+        } else {
+            c.fillRound(face, radius, hot_ || pressed ? t.hover : t.card);
+            c.strokeRound(face, radius, t.cardRing, 1.f);
+        }
+        const RECT title{d(12), d(9), all.right - d(10), d(9) + d(20)};
+        c.text(label_, title, fonts.strong, ink, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        const RECT hint{d(12), title.bottom + d(1), all.right - d(10), all.bottom - d(6)};
+        c.text(hint_, hint, fonts.meta, secondary, DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS | DT_EDITCONTROL);
+        if (focused) {
+            RECT ring = all;
+            InflateRect(&ring, -d(3), -d(3));
+            c.focusRing(ring, radius - static_cast<float>(d(2)), on_ && !t.contrast() ? t[Token::ink] : ringColor, dpi);
+        }
+        c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
+        return true;
+    }
+    case ButtonLook::secondary: {
+        RECT ring = all;
+        InflateRect(&ring, -1, -1);
+        c.fillRound(ring, radius, pressed ? mix(t.hover, t[Token::ink], 20) : hot_ ? t.hover : t.card);
+        c.strokeRound(ring, radius, t.fieldRing, 1.f);
+        break;
+    }
+    case ButtonLook::danger: {
+        const auto fill = disabled ? t.hover : t.contrast() ? t.selected : t[Token::danger];
+        c.fillRound(all, radius, pressed ? mix(fill, t[Token::ink], 60) : hot_ ? mix(fill, t[Token::ink], 30) : fill);
+        ink = disabled ? t[Token::inkSecondary] : t.contrast() ? t.selectedInk : t.dark() ? t[Token::onAccent] : t[Token::paper];
+        text = fonts.strong;
+        break;
+    }
+    default: break;
+    }
     switch (look_) {
     case ButtonLook::primary:
-        c.fillRound(all, radius, pressed ? mix(t[Token::accent], t[Token::ink], 60) :
-                                 hot_ ? mix(t[Token::accent], t[Token::ink], 30) : t[Token::accent]);
-        ink = t[Token::onAccent];
-        secondary = mix(t[Token::onAccent], t[Token::accent], 70);
+        if (disabled) {
+            c.fillRound(all, radius, t.hover);
+            ink = secondary = t[Token::inkSecondary];
+        } else {
+            c.fillRound(all, radius, pressed ? mix(t[Token::accent], t[Token::ink], 60) :
+                                     hot_ ? mix(t[Token::accent], t[Token::ink], 30) : t[Token::accent]);
+            ink = t[Token::onAccent];
+            secondary = mix(t[Token::onAccent], t[Token::accent], 70);
+        }
         text = fonts.strong;
         break;
     case ButtonLook::chip:
@@ -253,6 +377,7 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
         else if (hot_ || on_) c.fillRound(all, radius, t.hover);
         if (look_ == ButtonLook::icon && !hot_ && !disabled) ink = secondary;
         break;
+    default: break;
     }
     int x = d(look_ == ButtonLook::chip ? 12 : 10);
     const int iconSize = d(16);
@@ -284,7 +409,9 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
                 label.right -= d(60);
             }
         }
-        const UINT align = look_ == ButtonLook::chip || (look_ == ButtonLook::quiet && !icon_) ? DT_CENTER : DT_LEFT;
+        const bool plainButton = look_ == ButtonLook::quiet || look_ == ButtonLook::secondary ||
+                                 look_ == ButtonLook::danger || (look_ == ButtonLook::primary && hint_.empty());
+        const UINT align = look_ == ButtonLook::chip || (plainButton && !icon_) ? DT_CENTER : DT_LEFT;
         if (align == DT_CENTER) label.left = icon_ ? x : 0, label.right = all.right - (icon_ ? d(10) : 0);
         c.text(label_, label, text, ink, DT_SINGLELINE | DT_VCENTER | align);
     }
@@ -317,6 +444,7 @@ LRESULT CALLBACK ChromeButton::proc(HWND window, UINT message, WPARAM wParam, LP
         InvalidateRect(window, nullptr, FALSE);
         break;
     case WM_NCDESTROY:
+        RemovePropW(window, choiceProperty);
         RemoveWindowSubclass(window, proc, id);
         self->window_ = nullptr;
         break;
@@ -326,6 +454,29 @@ LRESULT CALLBACK ChromeButton::proc(HWND window, UINT message, WPARAM wParam, LP
 
 void themeScrollbars(HWND control, const Theme& theme) {
     if (control) SetWindowTheme(control, theme.dark() && !theme.contrast() ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+}
+
+COLORREF segmentTrack(const Theme& t) {
+    return t.contrast() ? t[Token::surface] : mix(t[Token::surface], t[Token::ink], t.dark() ? 26 : 16);
+}
+
+void themeControl(HWND control, const Theme& theme) {
+    if (!control) return;
+    wchar_t kind[32]{};
+    GetClassNameW(control, kind, 32);
+    const bool dark = theme.dark() && !theme.contrast();
+    const std::wstring_view name(kind);
+    if (name == L"Edit" || name == L"ComboBox") {
+        // CFD is the theme class the common file dialog uses for its dark edit and combo boxes.
+        SetWindowTheme(control, dark ? L"DarkMode_CFD" : nullptr, nullptr);
+        COMBOBOXINFO info{};
+        info.cbSize = sizeof(info);
+        if (name == L"ComboBox" && GetComboBoxInfo(control, &info) && info.hwndList)
+            SetWindowTheme(info.hwndList, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    } else {
+        themeScrollbars(control, theme);
+    }
+    SendMessageW(control, WM_THEMECHANGED, 0, 0);
 }
 }
 

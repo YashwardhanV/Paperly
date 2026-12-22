@@ -28,6 +28,8 @@ def main():
                         help="Build directories are out/<prefix>-<compiler>-<config>, so phases keep their own evidence")
     parser.add_argument("--qualify-editor", action="store_true",
                         help="Measure five-minute idle, typing and activation, and capture native editor proofs on Release")
+    parser.add_argument("--config", choices=("Debug", "Release"), action="append",
+                        help="Run only this configuration. Both by default")
     args = parser.parse_args()
     tools = args.tools.resolve()
     bins = [tools / "ninja", *tools.glob("cmake-*/bin"), tools / "winlibs/mingw64/bin"]
@@ -48,7 +50,7 @@ def main():
         if not shutil.which(tool):
             raise SystemExit(f"Missing {tool} on PATH or under {tools}")
 
-    for config in ("Debug", "Release"):
+    for config in args.config or ("Debug", "Release"):
         build = ROOT / "out" / f"{args.prefix}-{family}-{config.lower()}"
         evidence = build / "evidence"
         evidence.mkdir(parents=True, exist_ok=True)
@@ -82,6 +84,7 @@ def main():
             run(sys.executable, ROOT / "tests/ui_palette.py", exe, evidence / "ui-palette", *ui)
             run(sys.executable, ROOT / "tests/ui_library.py", exe, evidence / "ui-library", *ui[:2])
             run(sys.executable, ROOT / "tests/ui_editor.py", exe, evidence / "ui-editor", *ui[:2])
+            run(sys.executable, ROOT / "tests/ui_sheets.py", exe, evidence / "ui-sheets", "journey", "screens")
             modes = ["surface", "session", "durability", "hotkey", "recovery", "large-note", "capture"]
             if qualify:
                 modes.append("performance")

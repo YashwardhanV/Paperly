@@ -53,7 +53,20 @@ enum class ButtonLook : unsigned char {
     chip,      // Radio chip, 26 high; on: ink fill with paper text.
     pill,      // The title bar search pill.
     caption,   // Accent text on hover, for the toast's Undo.
+    // U4 sheets and Settings.
+    secondary, // Outlined button: Cancel, Choose folder.
+    danger,    // Danger fill: Delete forever.
+    segment,   // One choice of a segmented control; on: a raised card on the track.
+    toggle,    // A 40x22 switch; the label is drawn by the container.
+    check,     // A check box and its label.
+    card,      // A choice card: label in semibold, hint below it.
 };
+
+// The track behind a segmented control's choices.
+COLORREF segmentTrack(const Theme& theme);
+// Gives a native control the scheme's look: dark scroll bars, edit and combo boxes on a dark
+// theme, system colours in high contrast. Colours still come from WM_CTLCOLOR* in the parent.
+void themeControl(HWND control, const Theme& theme);
 
 // U3 chips: owner-drawn BUTTONs whose window text is their accessible name.
 // A margin chip is 28 DIP: a ribbon icon, or a "?" disc for a margin question.
@@ -82,6 +95,9 @@ public:
     void icon(std::optional<Icon> value);
     // Chips and toggles: checked state, reported to assistive technology too.
     void on(bool value);
+    // True for a segment, card, switch or check box: Space chooses it, and Enter in a sheet
+    // presses the default button instead, as in a dialog box.
+    static bool isChoice(HWND button);
     bool on() const { return on_; }
     HWND handle() const { return window_; }
     // The width the label and icon need at dpi, for layout.

@@ -15,6 +15,8 @@ constexpr wchar_t libraryClass[] = L"Paperly.Library";
 constexpr int sideRow = 32, noteRow = 88, headerHeight = 64, sideTop = 60;
 constexpr int fullSide = 232, railSide = 56, listColumn = 300;
 constexpr int fullWidth = 1180, railWidth = 860;
+constexpr int settingsRow = 44;
+constexpr UINT commitMessage = WM_APP + 1;
 
 std::wstring wide(const std::u16string& value) { return {value.begin(), value.end()}; }
 
@@ -29,7 +31,7 @@ void setRowHeight(HWND list, HIMAGELIST& images, int height) {
 }
 
 HWND makeList(HWND parent, int id, const wchar_t* name) {
-    const auto list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT |
+    const auto list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | LVS_REPORT |
                                       LVS_OWNERDATA | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                                       0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)),
                                       GetModuleHandleW(nullptr), nullptr);
@@ -49,6 +51,7 @@ LibraryView::~LibraryView() {
     if (noteRows_) ImageList_Destroy(noteRows_);
     if (mica_) DeleteObject(mica_);
     if (surface_) DeleteObject(surface_);
+    if (field_) DeleteObject(field_);
 }
 
 int LibraryView::d(int value) const { return scaled(value, fonts_ && fonts_->dpi ? fonts_->dpi : GetDpiForWindow(parent_)); }
@@ -81,6 +84,8 @@ void LibraryView::create(HWND parent, Panels& model, const Theme& theme, ChromeF
     notes_ = makeList(window_, libraryNotesId, L"Notes");
     more_.create(window_, rowBookMenu, ButtonLook::icon, L"Notebook actions", Icon::more);
     ShowWindow(more_.handle(), SW_SHOWNA);
+    settings_.create(window_, settingsCommand, ButtonLook::quiet, L"Settings", Icon::settings, L"Settings", L"Ctrl+,");
+    ShowWindow(settings_.handle(), SW_SHOWNA);
     SetWindowSubclass(sidebar_, listProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SetWindowSubclass(notes_, listProc, 2, reinterpret_cast<DWORD_PTR>(this));
     restyle();
@@ -92,8 +97,11 @@ void LibraryView::restyle() {
     const auto& t = *theme_;
     if (mica_) DeleteObject(mica_);
     if (surface_) DeleteObject(surface_);
+    if (field_) DeleteObject(field_);
     mica_ = CreateSolidBrush(t[Token::mica]);
     surface_ = CreateSolidBrush(t[Token::surface]);
+    field_ = CreateSolidBrush(t.field);
+    if (edit_) SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(editList_ == notes_ ? fonts_->title : fonts_->body), TRUE);
     ListView_SetBkColor(sidebar_, t[Token::mica]);
     themeScrollbars(sidebar_, t);
     themeScrollbars(notes_, t);
@@ -128,6 +136,7 @@ void LibraryView::place(int x, int y, int width, int height, LibraryMode mode) {
     const bool changed = mode != mode_;
     mode_ = mode;
     const bool visible = width > 0 && height > 0 && (mode != LibraryMode::drawer || drawerOpen);
+    if (!visible || (changed && mode != LibraryMode::full && editing_ != Editing::note)) endEdit(false);
     if (!visible) {
         if (hasFocus()) SetFocus(parent_);
         ShowWindow(window_, SW_HIDE);
@@ -139,6 +148,8 @@ void LibraryView::place(int x, int y, int width, int height, LibraryMode mode) {
     if (changed) {
         const bool rail = mode != LibraryMode::full;
         newNote_.label(rail ? std::wstring{} : std::wstring(L"New note"));
+        settings_.label(rail ? std::wstring{} : std::wstring(L"Settings"));
+        settings_.hint(rail ? std::wstring{} : std::wstring(L"Ctrl+,"));
         InvalidateRect(sidebar_, nullptr, TRUE);
     }
     layout();
@@ -152,13 +163,16 @@ void LibraryView::layout() {
     const int h = client.bottom;
     if (mode_ == LibraryMode::full) MoveWindow(newNote_.handle(), d(12), d(12), sideWidth_ - d(24), d(36), TRUE);
     else MoveWindow(newNote_.handle(), d(8), d(12), d(40), d(36), TRUE);
-    MoveWindow(sidebar_, 0, d(sideTop), sideWidth_ - 1, std::max(0, h - d(sideTop)), TRUE);
+    MoveWindow(sidebar_, 0, d(sideTop), sideWidth_ - 1, std::max(0, h - d(sideTop) - d(settingsRow)), TRUE);
+    if (mode_ == LibraryMode::full) MoveWindow(settings_.handle(), d(8), h - d(settingsRow) + d(4), sideWidth_ - d(17), d(34), TRUE);
+    else MoveWindow(settings_.handle(), (sideWidth_ - d(36)) / 2, h - d(settingsRow) + d(4), d(36), d(34), TRUE);
     ListView_SetColumnWidth(sidebar_, 0, sideWidth_ - 1);
     MoveWindow(more_.handle(), sideWidth_ + listWidth_ - d(12) - d(30), d(17), d(30), d(30), TRUE);
     MoveWindow(notes_, sideWidth_, d(headerHeight), listWidth_ - 1, std::max(0, h - d(headerHeight)), TRUE);
     RECT list{};
     GetClientRect(notes_, &list);
     ListView_SetColumnWidth(notes_, 0, std::max<int>(d(100), list.right));
+    placeEdit();
 }
 
 void LibraryView::paint(HDC dc) {
@@ -167,6 +181,7 @@ void LibraryView::paint(HDC dc) {
         RECT client{};
         GetClientRect(window_, &client);
         c.fillRound({sideWidth_, 0, client.right, client.bottom}, 0.f, t[Token::surface]);
+        if (settings_.on()) return;
         if (t.rules) {
             c.fillRound({sideWidth_ - 1, 0, sideWidth_, client.bottom}, 0.f, t[Token::rule]);
             c.fillRound({client.right - 1, 0, client.right, client.bottom}, 0.f, t[Token::rule]);
@@ -213,6 +228,7 @@ void LibraryView::rebuildSidebar() {
     sides_.push_back({Place::trash, -1});
     sides_.push_back({Place::header, 0});
     for (const auto& book : model_->page.books) if (book.id > 1) sides_.push_back({Place::book, book.id});
+    if (editing_ == Editing::draft) sides_.push_back({Place::draft, 0});
     updating_ = true;
     ListView_SetItemCountEx(sidebar_, static_cast<int>(sides_.size()), LVSICF_NOSCROLL);
     int selected = -1;
@@ -301,6 +317,8 @@ void LibraryView::rememberScroll() {
 void LibraryView::chooseSide(int index) {
     if (index < 0 || index >= static_cast<int>(sides_.size())) return;
     const auto& side = sides_[static_cast<std::size_t>(index)];
+    // Choosing a place from Settings goes back to the notes.
+    if (settings_.on() && side.kind != Place::header && host_.command) host_.command(settingsCommand);
     if (side.kind == Place::header || side.id == model_->query.notebook) return;
     rememberScroll();
     keepNote_ = 0;
@@ -384,6 +402,7 @@ bool LibraryView::keyboard(const MSG& message) {
 std::wstring LibraryView::sideText(const Side& side) const {
     switch (side.kind) {
     case Place::header: return L"New notebook";
+    case Place::draft: return L"New notebook name";
     case Place::book: return placeName(side.id) + L", notebook, " + plural(count(side.id), L"note", L"notes");
     default: return placeName(side.id) + L", " + plural(count(side.id), L"note", L"notes");
     }
@@ -423,6 +442,7 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
     const int iconX = rail ? (w - d(16)) / 2 : d(18);
     const int iconY = (h - d(16)) / 2;
     switch (side.kind) {
+    case Place::draft: c.icon(Icon::notebook, iconX, iconY, d(16), secondary); break;
     case Place::inbox: c.icon(Icon::inbox, iconX, iconY, d(16), secondary); break;
     case Place::recent: c.icon(Icon::clock, iconX, iconY, d(16), secondary); break;
     case Place::trash: c.icon(Icon::trash, iconX, iconY, d(16), secondary); break;
@@ -432,7 +452,7 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
         break;
     }
     }
-    if (!rail) {
+    if (!rail && side.kind != Place::draft) {
         const auto number = std::to_wstring(count(side.id));
         c.text(number, {w - d(64), 0, w - d(18), h}, f.meta, secondary, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
         c.text(placeName(side.id), {d(44), 0, w - d(68), h}, selected ? f.strong : f.body, ink, DT_SINGLELINE | DT_VCENTER);
@@ -503,8 +523,21 @@ LRESULT LibraryView::sidebarDraw(NMLVCUSTOMDRAW& draw) {
         if (area.bottom <= area.top || area.right <= 0) return CDRF_SKIPDEFAULT;
         const auto state = ListView_GetItemState(sidebar_, i, LVIS_SELECTED | LVIS_FOCUSED);
         if (sideCanvas_.begin({area.right, area.bottom - area.top}, (*theme_)[Token::mica])) {
-            drawSide(sideCanvas_, sides_[static_cast<std::size_t>(i)], {0, 0, area.right, area.bottom - area.top},
+            const RECT local{0, 0, area.right, area.bottom - area.top};
+            drawSide(sideCanvas_, sides_[static_cast<std::size_t>(i)], local,
                      (state & LVIS_SELECTED) != 0, (state & LVIS_FOCUSED) && GetFocus() == sidebar_);
+            const auto& t = *theme_;
+            if (dragging_ && i == dropRow_) {
+                const RECT row{d(8), d(2), local.right - d(8), local.bottom - d(2)};
+                sideCanvas_.focusRing(row, static_cast<float>(d(6)), t.contrast() ? t[Token::ink] : t[Token::accent], fonts_->dpi);
+            }
+            if (edit_ && editList_ == sidebar_ && i == editRow_) {
+                RECT field = editArea();
+                OffsetRect(&field, 0, -area.top);
+                InflateRect(&field, d(4), d(3));
+                sideCanvas_.fillRound(field, static_cast<float>(d(5)), t.field);
+                sideCanvas_.focusRing(field, static_cast<float>(d(5)), t.contrast() ? t[Token::ink] : t[Token::accent], fonts_->dpi);
+            }
             sideCanvas_.end(draw.nmcd.hdc, {area.left, area.top});
         }
         return CDRF_SKIPDEFAULT;
@@ -531,6 +564,14 @@ LRESULT LibraryView::notesDraw(NMLVCUSTOMDRAW& draw) {
         if (rowCanvas_.begin({area.right, area.bottom - area.top}, (*theme_)[Token::surface])) {
             drawNote(rowCanvas_, hits[static_cast<std::size_t>(i)], {0, 0, area.right, area.bottom - area.top},
                      (state & LVIS_SELECTED) != 0, (state & LVIS_FOCUSED) && GetFocus() == notes_, i == hot_);
+            if (edit_ && editList_ == notes_ && i == editRow_) {
+                const auto& t = *theme_;
+                RECT field = editArea();
+                OffsetRect(&field, 0, -area.top);
+                InflateRect(&field, d(5), d(3));
+                rowCanvas_.fillRound(field, static_cast<float>(d(5)), t.field);
+                rowCanvas_.focusRing(field, static_cast<float>(d(5)), t.contrast() ? t[Token::ink] : t[Token::accent], fonts_->dpi);
+            }
             rowCanvas_.end(draw.nmcd.hdc, {area.left, area.top});
         }
         return CDRF_SKIPDEFAULT;
@@ -615,12 +656,31 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lParam) == more_.handle() ? surface_ : mica_);
     case WM_DRAWITEM: {
         const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
-        if (!newNote_.draw(item, *theme_, *fonts_)) more_.draw(item, *theme_, *fonts_);
+        if (!newNote_.draw(item, *theme_, *fonts_) && !settings_.draw(item, *theme_, *fonts_)) more_.draw(item, *theme_, *fonts_);
         return TRUE;
     }
     case WM_COMMAND:
         if (lParam && LOWORD(wParam) == newPage) host_.command(newPage);
         else if (lParam && LOWORD(wParam) == rowBookMenu) bookMenu();
+        else if (lParam && LOWORD(wParam) == settingsCommand) host_.command(settingsCommand);
+        return 0;
+    case commitMessage: endEdit(true); return 0;
+    case WM_MOUSEMOVE:
+        if (dragging_) {
+            POINT at{};
+            GetCursorPos(&at);
+            dragOver(at);
+            return 0;
+        }
+        break;
+    case WM_LBUTTONUP:
+        if (dragging_) {
+            endDrag(true);
+            return 0;
+        }
+        break;
+    case WM_CAPTURECHANGED:
+        if (dragging_) endDrag(false);
         return 0;
     case WM_CONTEXTMENU: {
         const auto source = reinterpret_cast<HWND>(wParam);
@@ -705,6 +765,21 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             }
             return 0;
         }
+        case LVN_BEGINDRAG: {
+            // A note dragged onto a notebook in the sidebar moves there.
+            const auto& drag = *reinterpret_cast<NMLISTVIEW*>(lParam);
+            if (side || model_->query.notebook < 0 || drag.iItem < 0 ||
+                drag.iItem >= static_cast<int>(model_->page.hits.size()) || mode_ != LibraryMode::full) return 0;
+            endEdit(true);
+            const auto& hit = model_->page.hits[static_cast<std::size_t>(drag.iItem)];
+            dragNote_ = hit.note;
+            dragFrom_ = hit.notebook;
+            dropRow_ = -1;
+            dragging_ = true;
+            SetCapture(window_);
+            if (host_.trace) host_.trace("LibraryDragStart");
+            return 0;
+        }
         case NM_SETFOCUS:
         case NM_KILLFOCUS: {
             // The focus ring follows keyboard focus.
@@ -756,6 +831,223 @@ LRESULT CALLBACK LibraryView::listProc(HWND window, UINT message, WPARAM wParam,
         }
     }
     if (message == WM_GETDLGCODE) return DefSubclassProc(window, message, wParam, lParam) | DLGC_WANTARROWS;
+    if (self->edit_ && reinterpret_cast<HWND>(lParam) == self->edit_) {
+        if (message == WM_CTLCOLOREDIT) {
+            const auto dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, self->theme_->field);
+            SetTextColor(dc, (*self->theme_)[Token::ink]);
+            return reinterpret_cast<LRESULT>(self->field_);
+        }
+        // Leaving the field keeps the name, after the focus change finishes.
+        if (message == WM_COMMAND && HIWORD(wParam) == EN_KILLFOCUS) PostMessageW(self->window_, commitMessage, 0, 0);
+    }
+    if (self->edit_ && self->editList_ == window && (message == WM_VSCROLL || message == WM_MOUSEWHEEL)) self->endEdit(true);
     return DefSubclassProc(window, message, wParam, lParam);
+}
+
+// ---- U4: inline names, drag to a notebook and the Settings row ---------------------------------
+
+RECT LibraryView::editArea() const {
+    RECT row{};
+    if (!editList_ || editRow_ < 0 || !ListView_GetItemRect(editList_, editRow_, &row, LVIR_BOUNDS)) return {};
+    RECT client{};
+    GetClientRect(editList_, &client);
+    if (editList_ == notes_) return {d(20), row.top + d(10), client.right - d(20), row.top + d(31)};
+    const int line = d(22);
+    const int top = row.top + (row.bottom - row.top - line) / 2;
+    return {d(44), top, client.right - d(20), top + line};
+}
+
+void LibraryView::placeEdit() {
+    if (!edit_) return;
+    const auto area = editArea();
+    MoveWindow(edit_, area.left, area.top, std::max<int>(0, area.right - area.left), std::max<int>(0, area.bottom - area.top), TRUE);
+}
+
+bool LibraryView::beginEdit(Editing kind, HWND list, int row, NoteId id, const std::wstring& text) {
+    if (!window_ || !shownStyle(window_) || row < 0) return false;
+    endEdit(true);
+    ListView_EnsureVisible(list, row, FALSE);
+    editing_ = kind;
+    editList_ = list;
+    editRow_ = row;
+    editId_ = id;
+    original_ = text;
+    edit_ = CreateWindowExW(0, L"EDIT", text.c_str(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 0, 0, list,
+                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(libraryEditId)), GetModuleHandleW(nullptr), nullptr);
+    if (!edit_) {
+        editing_ = Editing::none;
+        return false;
+    }
+    SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(list == notes_ ? fonts_->title : fonts_->body), FALSE);
+    SendMessageW(edit_, EM_SETLIMITTEXT, 256, 0);
+    SendMessageW(edit_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    if (kind == Editing::draft) SendMessageW(edit_, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Notebook name"));
+    nameControl(edit_, kind == Editing::note ? L"Note title. Enter keeps it, Esc cancels. Clear it to use the first line." :
+                                               L"Notebook name. Enter keeps it, Esc cancels.");
+    placeEdit();
+    SendMessageW(edit_, EM_SETSEL, 0, -1);
+    SetFocus(edit_);
+    ListView_RedrawItems(list, row, row);
+    if (host_.trace) host_.trace("LibraryEditStart");
+    return true;
+}
+
+void LibraryView::endEdit(bool commit) {
+    if (!edit_) return;
+    const auto field = std::exchange(edit_, nullptr);
+    const int length = GetWindowTextLengthW(field);
+    std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+    GetWindowTextW(field, text.data(), length + 1);
+    text.resize(static_cast<std::size_t>(length));
+    const bool focused = GetFocus() == field;
+    const auto kind = std::exchange(editing_, Editing::none);
+    const auto list = std::exchange(editList_, nullptr);
+    const int row = std::exchange(editRow_, -1);
+    DestroyWindow(field);
+    if (focused && list) SetFocus(list);
+    if (kind == Editing::draft) rebuildSidebar();
+    else if (list && row >= 0) ListView_RedrawItems(list, row, row);
+    if (host_.trace) host_.trace(commit ? "LibraryEditCommit" : "LibraryEditCancel");
+    if (!commit) return;
+    const auto trimmed = [](std::wstring value) {
+        const auto first = value.find_first_not_of(L" \t");
+        if (first == std::wstring::npos) return std::wstring{};
+        return value.substr(first, value.find_last_not_of(L" \t") - first + 1);
+    };
+    const auto value = trimmed(text);
+    if (kind == Editing::note) {
+        if (value != trimmed(original_) && host_.renameNote) host_.renameNote(editId_, toUtf8(value));
+    } else if (!value.empty() && value != original_ && host_.renameBook) {
+        host_.renameBook(kind == Editing::draft ? 0 : editId_, toUtf8(value));
+    }
+}
+
+bool LibraryView::editKey(MSG& message) {
+    if (message.message != WM_KEYDOWN) return false;
+    switch (message.wParam) {
+    case VK_RETURN:
+    case VK_TAB: endEdit(true); return true;
+    case VK_ESCAPE: endEdit(false); return true;
+    default:
+        // Every other key edits the name: no accelerator may act on the note meanwhile.
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+        return true;
+    }
+}
+
+bool LibraryView::renameSelected() {
+    const int row = model_->chosen();
+    if (row < 0 || row >= static_cast<int>(model_->page.hits.size()) || model_->query.notebook < 0) return false;
+    const auto& hit = model_->page.hits[static_cast<std::size_t>(row)];
+    return beginEdit(Editing::note, notes_, row, hit.note, fromUtf8(hit.title));
+}
+
+bool LibraryView::renameNote(NoteId note) {
+    const auto& hits = model_->page.hits;
+    if (!window_ || !shownStyle(window_) || model_->query.notebook < 0) return false;
+    for (int i = 0; i < static_cast<int>(hits.size()); ++i) {
+        if (hits[static_cast<std::size_t>(i)].note != note) continue;
+        model_->choose(i);
+        ListView_SetItemState(notes_, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_SetItemState(notes_, i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        return beginEdit(Editing::note, notes_, i, note, fromUtf8(hits[static_cast<std::size_t>(i)].title));
+    }
+    return false;
+}
+
+bool LibraryView::renameNotebook() {
+    if (mode_ != LibraryMode::full) return false;
+    const auto book = model_->query.notebook;
+    for (int i = 0; i < static_cast<int>(sides_.size()); ++i) {
+        if (sides_[static_cast<std::size_t>(i)].kind != Place::book || sides_[static_cast<std::size_t>(i)].id != book) continue;
+        const auto* found = model_->book(book);
+        return found && beginEdit(Editing::book, sidebar_, i, book, fromUtf8(found->title));
+    }
+    return false;
+}
+
+bool LibraryView::newBook() {
+    if (mode_ != LibraryMode::full || !window_ || !shownStyle(window_)) return false;
+    endEdit(true);
+    editing_ = Editing::draft;
+    rebuildSidebar();
+    const int row = static_cast<int>(sides_.size()) - 1;
+    editing_ = Editing::none;
+    if (!beginEdit(Editing::draft, sidebar_, row, 0, {})) {
+        rebuildSidebar();
+        return false;
+    }
+    return true;
+}
+
+std::optional<RECT> LibraryView::selectedRow() const {
+    if (!window_ || !shownStyle(window_)) return std::nullopt;
+    const int row = ListView_GetNextItem(notes_, -1, LVNI_SELECTED);
+    RECT area{};
+    if (row < 0 || !ListView_GetItemRect(notes_, row, &area, LVIR_BOUNDS)) return std::nullopt;
+    RECT client{};
+    GetClientRect(notes_, &client);
+    if (area.bottom <= 0 || area.top >= client.bottom) return std::nullopt;
+    area.left = d(8);
+    area.right = std::min<LONG>(client.right, d(8) + d(300));
+    MapWindowPoints(notes_, nullptr, reinterpret_cast<POINT*>(&area), 2);
+    return area;
+}
+
+void LibraryView::settingsShown(bool shown) {
+    if (!settings_.handle() || settings_.on() == shown) return;
+    settings_.on(shown);
+    if (shown) endEdit(true);
+    ShowWindow(notes_, shown ? SW_HIDE : SW_SHOWNA);
+    ShowWindow(more_.handle(), shown ? SW_HIDE : SW_SHOWNA);
+    if (shown && listHasFocus()) SetFocus(sidebar_);
+    layout();
+    InvalidateRect(window_, nullptr, FALSE);
+}
+
+int LibraryView::sidebarWidth(int clientWidth) const {
+    switch (mode(clientWidth)) {
+    case LibraryMode::full: return d(fullSide);
+    case LibraryMode::rail: return d(railSide);
+    default: return 0;
+    }
+}
+
+int LibraryView::sideAt(POINT screen) const {
+    POINT at = screen;
+    ScreenToClient(sidebar_, &at);
+    RECT client{};
+    GetClientRect(sidebar_, &client);
+    if (!PtInRect(&client, at)) return -1;
+    LVHITTESTINFO test{};
+    test.pt = at;
+    return ListView_HitTest(sidebar_, &test);
+}
+
+void LibraryView::dragOver(POINT screen) {
+    int row = sideAt(screen);
+    if (row >= 0 && row < static_cast<int>(sides_.size())) {
+        const auto& side = sides_[static_cast<std::size_t>(row)];
+        if (!(side.kind == Place::book || side.kind == Place::inbox) || side.id == dragFrom_) row = -1;
+    } else row = -1;
+    SetCursor(LoadCursorW(nullptr, row >= 0 ? IDC_ARROW : IDC_NO));
+    if (row == dropRow_) return;
+    const int old = std::exchange(dropRow_, row);
+    if (old >= 0) ListView_RedrawItems(sidebar_, old, old);
+    if (row >= 0) ListView_RedrawItems(sidebar_, row, row);
+}
+
+void LibraryView::endDrag(bool drop) {
+    if (!dragging_) return;
+    dragging_ = false;
+    const int row = std::exchange(dropRow_, -1);
+    if (GetCapture() == window_) ReleaseCapture();
+    if (row >= 0) ListView_RedrawItems(sidebar_, row, row);
+    if (drop && row >= 0 && row < static_cast<int>(sides_.size()) && host_.moveNote) {
+        host_.moveNote(dragNote_, sides_[static_cast<std::size_t>(row)].id);
+        if (host_.trace) host_.trace("LibraryDragDrop");
+    }
 }
 }

@@ -25,5 +25,8 @@ struct Surface {
 int topAnchor(HWND editor);
 void restoreAnchor(HWND editor, int anchor);
 bool pickFont(HWND owner, std::wstring& family);
+// Installed font families for the writing font, sorted, without vertical (@) faces. U4's
+// Custom font popover calls it only when it opens.
+std::vector<std::wstring> writingFaces();
 bool editSource(HWND owner, std::wstring& value);
 }

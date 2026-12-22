@@ -22,6 +22,11 @@
 #include "formatbar.h"
 #include "shortcuts.h"
 #include "slash.h"
+#include "sheet.h"
+#include "popovers.h"
+#include "export_sheet.h"
+#include "preferences.h"
+#include "settings_view.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -158,18 +163,21 @@ public:
         frame.lpszClassName = frameClass;
         if (!RegisterClassExW(&frame)) throw std::runtime_error("Could not register the Paperly window");
         preferences_ = dataDirectory(profile_) / "writing.ini";
-        themeChoice_ = std::clamp<UINT>(preference(L"theme", systemTheme), systemTheme, darkTheme);
-        chrome_ = chromeStyle();
-        toolbarOn_ = preference(L"toolbar", 1) != 0;
-        hideTyping_ = preference(L"hideToolbar", 1) != 0;
-        autoformat_ = preference(L"autoformat", 1) != 0;
+        const auto saved = Preferences::load(preferences_);
+        themeChoice_ = saved.theme;
+        chrome_ = saved.modern ? ChromeStyle::modern : ChromeStyle::classic;
+        toolbarOn_ = saved.toolbar;
+        hideTyping_ = saved.hideToolbar;
+        autoformat_ = saved.autoformat;
+        newPaper_ = saved.newPaper;
+        shortcut_ = saved.shortcut;
         if (!profile_.empty()) {
             Renderer renderer{};
             if (parseRenderer(environment(L"PAPERLY_RENDERER"), renderer)) preferRenderer(renderer);
             probeWanted_ = environment(L"PAPERLY_CANVAS_PROBE") == L"1";
         }
-        surface_.zoom = std::clamp(preference(L"zoom", 100), 50, 300);
-        motionMode_ = static_cast<MotionMode>(std::clamp(preference(L"motion", 0), 0, 3));
+        surface_.zoom = saved.zoom;
+        motionMode_ = static_cast<MotionMode>(saved.motion);
         initialQuick_ = quick_;
         const auto dpi = GetDpiForSystem();
         previousForeground_ = GetForegroundWindow();
@@ -180,7 +188,8 @@ public:
         restoreWindow(show);
         activation_.listen(window_);
         worker_ = std::make_unique<Worker>(window_, profile_);
-        if (profile_.empty() || environment(L"PAPERLY_TEST_HOTKEY") == L"1") configureHotkey(hotkeyDefault);
+        if (profile_.empty() || environment(L"PAPERLY_TEST_HOTKEY") == L"1")
+            configureHotkey(modern() ? hotkeyDefault + static_cast<UINT>(shortcut_) : hotkeyDefault);
         ShowWindow(window_, show);
         UpdateWindow(window_);
         SetFocus(editor_);
@@ -542,8 +551,16 @@ private:
             }
             command(LOWORD(wParam));
             return 0;
-        case WM_HOTKEY: activate(Launch::quick); return 0;
-        case activationMessage: activate(static_cast<Launch>(wParam)); return 0;
+        case WM_HOTKEY:
+        case activationMessage:
+            // A sheet gives way to Quick Note: cancel it, then come back once its loop has ended.
+            if (auto* sheet = Sheet::current(); sheet && sheet->dismiss()) {
+                PostMessageW(window_, message, wParam, lParam);
+                return 0;
+            }
+            if (message == WM_HOTKEY || static_cast<Launch>(wParam) == Launch::quick) closeSettings();
+            activate(message == WM_HOTKEY ? Launch::quick : static_cast<Launch>(wParam));
+            return 0;
         case storageMessage: complete(worker_->receive()); return 0;
         case probeMessage:
             if (!wParam) createProbe();
@@ -635,19 +652,28 @@ private:
         if (read(L"maximized") && (show == SW_SHOWNORMAL || show == SW_SHOW)) show = SW_SHOWMAXIMIZED;
     }
 
+    Preferences currentPreferences() const {
+        Preferences p;
+        p.theme = themeChoice_;
+        p.motion = static_cast<int>(motionMode_);
+        p.zoom = surface_.zoom;
+        p.modern = modern();
+        p.toolbar = toolbarOn_;
+        p.hideToolbar = hideTyping_;
+        p.autoformat = autoformat_;
+        p.newPaper = newPaper_;
+        p.shortcut = shortcut_;
+        return p;
+    }
+
+    void savePreferences() const { currentPreferences().save(preferences_); }
+
     void saveWindow() const {
         const auto section = initialQuick_ ? L"Quick" : L"Normal";
         const auto write = [&](const wchar_t* group, const wchar_t* key, int value) {
             WritePrivateProfileStringW(group, key, std::to_wstring(value).c_str(), preferences_.c_str());
         };
-        write(L"Editor", L"theme", themeChoice_);
-        write(L"Editor", L"motion", static_cast<int>(motionMode_));
-        write(L"Editor", L"zoom", surface_.zoom);
-        if (modern()) {
-            write(L"Editor", L"toolbar", toolbarOn_);
-            write(L"Editor", L"hideToolbar", hideTyping_);
-            write(L"Editor", L"autoformat", autoformat_);
-        }
+        savePreferences();
         WINDOWPLACEMENT placement{};
         placement.length = sizeof(placement);
         if (!GetWindowPlacement(window_, &placement)) return;
@@ -712,13 +738,6 @@ private:
         }
         InvalidateRect(window_, nullptr, TRUE);
         if (probe_) InvalidateRect(probe_, nullptr, FALSE);
-    }
-
-    ChromeStyle chromeStyle() const {
-        wchar_t value[16]{};
-        GetPrivateProfileStringW(L"Editor", L"chrome", L"classic", value, static_cast<DWORD>(std::size(value)),
-                                 preferences_.c_str());
-        return std::wstring_view(value) == L"new" ? ChromeStyle::modern : ChromeStyle::classic;
     }
 
     CommandState commandState() const {
@@ -898,7 +917,10 @@ private:
         if (library_.handle() || quick_) return;
         library_.create(window_, panels_, theme_, chromeFonts_, LibraryView::Host{
             [this](UINT id) { command(id); },
-            [this](const char* mark) { trace_.mark(mark); }});
+            [this](const char* mark) { trace_.mark(mark); },
+            [this](NoteId note, const std::string& title) { renameFromList(note, title); },
+            [this](NoteId book, const std::string& name) { nameBookFromList(book, name); },
+            [this](NoteId note, NoteId book) { moveFromList(note, book); }});
         panels_.above = library_.handle();
         library_.update();
     }
@@ -924,6 +946,7 @@ private:
         paperBrush_ = CreateSolidBrush(surface_.paper);
         library_.restyle();
         palette_.restyle();
+        settings_.restyle();
         findBar_.restyle();
         toast_.restyle();
         formatBar_.restyle();
@@ -1070,6 +1093,7 @@ private:
         case WM_SIZE:
         case WM_ENTERSIZEMOVE:
             closePopups();
+            if (auto* sheet = Sheet::current(); sheet && message != WM_ENTERSIZEMOVE) sheet->follow();
             return std::nullopt;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
@@ -1190,7 +1214,8 @@ private:
         const auto mode = library_.mode(width);
         if (!normal || mode != LibraryMode::drawer) library_.drawerOpen = false;
         const bool docked = normal && !libraryHidden_ && mode != LibraryMode::drawer;
-        const int left = docked ? library_.width(width) : 0;
+        // Settings takes the note list's place beside the sidebar.
+        const int left = docked ? (settingsOpen_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
         if (docked) library_.place(0, band, left, height - band, mode);
         else if (normal && library_.drawerOpen) library_.place(0, band, std::min(dip(356), width - dip(40)), height - band, mode);
         else library_.place(0, 0, 0, 0, mode);
@@ -1204,7 +1229,7 @@ private:
         panels_.layout(width, height, normal);
         const int columnRight = width - panels_.right;
         const int column = std::max(0, columnRight - left);
-        const bool overlay = panels_.right && column < dip(310);
+        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_;
         ShowWindow(editor_, overlay ? SW_HIDE : SW_SHOWNA);
         const bool compact = column < dip(540);
         // Margin chips need 36 DIP to the left of the text; Study paper keeps a wide margin.
@@ -1266,6 +1291,7 @@ private:
         MoveWindow(copyFile_, right - copyWidth, height - dip(40), copyWidth, buttonHeight, TRUE);
         MoveWindow(retry_, right - copyWidth - dip(6) - retryWidth, height - dip(40), retryWidth, buttonHeight, TRUE);
         toast_.place({left, band, columnRight, footer});
+        if (settingsOpen_) settings_.place(left, band, width - left, height - band);
         updateMargin();
         queueCode(true);
         if (probe_) SetWindowPos(probe_, HWND_TOP, 0, std::max(0, height - dip(124)), dip(360), dip(124), SWP_NOACTIVATE);
@@ -1280,6 +1306,8 @@ private:
             }
             return true;
         }
+        if (library_.ownsEdit(message.hwnd)) return library_.editKey(message);
+        if (settingsOpen_ && settings_.keyboard(message)) return true;
         if (message.message != WM_KEYDOWN) return false;
         const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
         if (message.hwnd == editor_ && popupKey(message.wParam)) return true;
@@ -1318,6 +1346,21 @@ private:
     }
 
     bool modernCommand(UINT id) {
+        if (settingsOpen_) {
+            switch (id) {
+            case newPage: case rowNewNote: case openHit: case rowOpen: case rowRestore: case inboxCommand:
+            case listDrawer: case findCommand: case focusCommand: case quickCommand: case exportCommand:
+            case historyCommand: case studyPanel: case outline: case revisionMode:
+                closeSettings();
+                break;
+            default: break;
+            }
+        }
+        if (id == settingsCommand) {
+            if (settingsOpen_) closeSettings();
+            else openSettings();
+            return true;
+        }
         if (id >= paperBase && id <= paperBase + 3) {
             choosePaper(static_cast<int>(id - paperBase));
             return true;
@@ -1400,6 +1443,14 @@ private:
         case copyMarkdown: copyAsMarkdown(); return true;
         case copyCodeCommand: copyCodeAtCaret(); return true;
         case dateCommand: insertDate(); return true;
+        case noteInfoCommand: command(sourceCommand); return true;
+        case exportShowCommand:
+            toast_.hide();
+            if (!exported_.empty()) {
+                const auto select = L"/select,\"" + exported_.wstring() + L"\"";
+                ShellExecuteW(window_, nullptr, L"explorer.exe", select.c_str(), nullptr, SW_SHOWNORMAL);
+            }
+            return true;
         case rowOpen:
         case rowRestore: command(openHit); return true;
         case rowNewNote: command(newPage); return true;
@@ -1431,6 +1482,7 @@ private:
 
     void openFromPalette(const Hit& hit) {
         if (quick_) return;
+        closeSettings();
         if (switching() && !lastError_) {
             if (!navigationInput_.empty()) return;
             loadId_ = hit.note;
@@ -1457,6 +1509,7 @@ private:
 
     void openNotebook(NoteId id) {
         if (quick_) return;
+        closeSettings();
         panels_.selectBook(id);
         libraryHidden_ = false;
         RECT area{};
@@ -1505,6 +1558,11 @@ private:
     void overflowMenu() {
         updateMenus();
         const auto popup = CreatePopupMenu();
+        if (!quick_) {
+            AppendMenuW(popup, MF_STRING, settingsCommand, L"&Settings...\tCtrl+,");
+            AppendMenuW(popup, MF_STRING, noteInfoCommand, L"Note &info...");
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        }
         const int count = GetMenuItemCount(bar_);
         for (int i = 0; i < count; ++i) {
             wchar_t name[64]{};
@@ -1570,6 +1628,79 @@ private:
         if (target_.note && session_.pending() != action) target_ = {};
     }
 
+    // ---- chrome=new U4: sheets instead of dialogs -------------------------------------------
+    SheetEnv sheetEnv() {
+        chromeFonts_.create(GetDpiForWindow(window_));
+        SheetEnv env{window_, &theme_, &chromeFonts_, motion_.animated(), {}};
+        if (trace_.enabled()) env.trace = [this](const char* mark) { trace_.mark(mark); };
+        return env;
+    }
+
+    // Classic keeps its Phase 8 message box text; chrome=new asks in a sheet.
+    bool confirmed(const wchar_t* title, const std::wstring& message, const wchar_t* yes, bool danger,
+                   const std::wstring& classic, UINT flags) {
+        if (!modern()) return MessageBoxW(window_, classic.c_str(), title, flags) == IDYES;
+        ConfirmSpec spec;
+        spec.title = title;
+        spec.message = message;
+        spec.buttons = {{IDCANCEL, L"Cancel", ButtonLook::secondary},
+                        {IDYES, yes, danger ? ButtonLook::danger : ButtonLook::primary}};
+        spec.defaultId = danger ? IDCANCEL : IDYES;
+        return confirmSheet(sheetEnv(), spec) == IDYES;
+    }
+
+    std::optional<std::string> askText(const wchar_t* caption, const wchar_t* label, const std::string& initial,
+                                       bool optional = false, int limit = 256, std::optional<RECT> anchor = {},
+                                       const wchar_t* accept = L"Save") {
+        if (!modern()) return ask(window_, caption, label, initial, optional, limit);
+        PromptSpec spec;
+        spec.title = caption;
+        spec.label = label;
+        spec.initial = fromUtf8(initial);
+        spec.optional = optional;
+        spec.limit = limit;
+        spec.anchor = anchor;
+        spec.accept = accept;
+        const auto value = promptSheet(sheetEnv(), spec);
+        if (!value) return std::nullopt;
+        return toUtf8(*value);
+    }
+
+    // Below the page title, where a popover about the open note opens.
+    RECT titleAnchor() const {
+        RECT area{};
+        GetWindowRect(shownStyle(title_) ? title_ : editor_, &area);
+        if (!shownStyle(title_)) area.bottom = area.top;
+        return area;
+    }
+
+    RECT caretAnchor() const {
+        const auto box = lineBox(selection().start);
+        return {box.first.x, box.first.y, box.first.x + 1, box.second.y};
+    }
+
+    // Note info (U4): the source field with the note's dates and counts. The new source, if changed.
+    std::optional<std::wstring> noteInfo() {
+        NoteInfo info;
+        info.title = !manualTitle_.empty() ? fromUtf8(manualTitle_) : note_.title.empty() ? L"Untitled" : fromUtf8(note_.title);
+        const auto* book = panels_.book(note_.notebook);
+        info.notebook = note_.notebook == 1 || !book ? std::wstring(L"Inbox") : fromUtf8(book->title);
+        info.source = fromUtf8(source_);
+        info.saved = note_.id > 0;
+        if (info.saved) {
+            try {
+                info.facts = noteFacts(preferences_.parent_path(), note_.id);
+            } catch (...) {
+                info.saved = false;
+            }
+        }
+        const auto& text = document_.text();
+        info.words = countWords(text);
+        info.paragraphs = static_cast<int>(document_.styles().size());
+        info.characters = static_cast<int>(text.size()) - static_cast<int>(std::ranges::count(text, u'\n'));
+        return infoSheet(sheetEnv(), info, quick_ ? std::nullopt : std::optional(titleAnchor()));
+    }
+
     void rowCommand(UINT id) {
         if (quick_) return;
         if (!editable_ || composing_ || session_.pending() != Action::none) {
@@ -1583,8 +1714,9 @@ private:
         switch (id) {
         case rowRename: {
             if (trash) return;
+            if (library_.renameSelected()) return;
             if (hit->note == note_.id) return panelCommand(renamePage);
-            const auto value = ask(window_, L"Rename note", L"Title (clear to use the first line)", hit->title, true);
+            const auto value = askText(L"Rename note", L"Title (clear to use the first line)", hit->title, true);
             if (!value || *value == hit->title || !editable_ || session_.pending() != Action::none) return;
             change_ = {Mutation::renameNote, 0, *value};
             aim(Action::organize, hit->note);
@@ -1592,10 +1724,8 @@ private:
         }
         case rowMove: {
             if (trash) return;
-            Note current;
-            current.notebook = hit->notebook;
             const auto focus = GetFocus();
-            const auto target = chooseDestination(window_, panels_.page.books, current);
+            const auto target = moveSheet(sheetEnv(), panels_.page.books, hit->notebook, false, library_.selectedRow());
             if (focus && IsWindowVisible(focus)) SetFocus(focus);
             if (!target || target == hit->notebook || !editable_ || session_.pending() != Action::none) return;
             change_ = {Mutation::move, target};
@@ -1621,13 +1751,140 @@ private:
         case rowPurge: {
             if (!trash) return;
             const auto text = L"Delete \u201C" + name + L"\u201D forever?\n\nThis cannot be undone.";
-            if (MessageBoxW(window_, text.c_str(), L"Delete forever", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+            if (!confirmed(L"Delete forever", L"Delete \u201C" + name + L"\u201D forever? This cannot be undone.",
+                           L"Delete forever", true, text, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2)) return;
             if (!editable_ || session_.pending() != Action::none) return;
             aim(Action::purge, hit->note);
             return;
         }
         default: return;
         }
+    }
+
+    bool organizeReady() {
+        if (editable_ && !composing_ && session_.pending() == Action::none) return true;
+        status(L"Wait for the current note to finish, then try again.");
+        return false;
+    }
+
+    // Inline rename in the note list: the open note keeps its title in the editor's save.
+    void renameFromList(NoteId note, const std::string& title) {
+        if (quick_ || !organizeReady()) return;
+        if (note == note_.id) {
+            if (manualTitle_ == title) return;
+            manualTitle_ = title;
+            refreshTitle();
+            changed();
+            flush();
+            return;
+        }
+        change_ = {Mutation::renameNote, 0, title};
+        aim(Action::organize, note);
+    }
+
+    // book 0: the new notebook row; otherwise a rename.
+    void nameBookFromList(NoteId book, const std::string& name) {
+        if (quick_ || !organizeReady()) return;
+        change_ = book ? LibraryChange{Mutation::rename, book, name} : LibraryChange{Mutation::create, 0, name, newBookLook()};
+        request(Action::organize);
+    }
+
+    void moveFromList(NoteId note, NoteId book) {
+        if (quick_ || !organizeReady()) return;
+        change_ = {Mutation::move, book};
+        if (note == note_.id) request(Action::organize);
+        else aim(Action::organize, note);
+    }
+
+    // The paper Settings chose for new notebooks; nothing copies Inbox's look, as before U4.
+    std::optional<Appearance> newBookLook() const {
+        const int paper = newPaper_;
+        if (paper < 0 || paper > 2) return std::nullopt;
+        Appearance look;
+        look.face = paper == 1 ? Face::reading : Face::handwriting;
+        look.ruled = paper != 1;
+        look.cursive = paper == 0;
+        return look;
+    }
+
+    // ---- chrome=new U4: the Settings page ------------------------------------------------------
+    void ensureSettings() {
+        if (settings_.created()) return;
+        settings_.create(window_, theme_, chromeFonts_, SettingsView::Host{
+            [this](UINT id) {
+                command(id);
+                savePreferences();
+            },
+            [this] {
+                SettingsState state;
+                state.theme = themeChoice_;
+                state.zoom = surface_.zoom;
+                state.autoformat = autoformat_;
+                state.hideToolbar = hideTyping_;
+                state.toolbar = toolbarOn_;
+                state.wrap = wrapped_;
+                state.hotkey = hotkey_;
+                state.motion = static_cast<int>(motionMode_);
+                state.newPaper = newPaper_;
+                state.library = preferences_.parent_path().wstring();
+                state.version = versionText();
+                return state;
+            },
+            [this](int paper) {
+                newPaper_ = paper;
+                savePreferences();
+            },
+            [this] { ShellExecuteW(window_, L"explore", preferences_.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL); },
+            [this] { closeSettings(); }});
+    }
+
+    static std::wstring versionText() {
+        std::wstring exe(32768, L'\0');
+        exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+        DWORD ignored{};
+        const auto size = GetFileVersionInfoSizeW(exe.c_str(), &ignored);
+        std::vector<unsigned char> data(size);
+        VS_FIXEDFILEINFO* info{};
+        UINT length{};
+        if (!size || !GetFileVersionInfoW(exe.c_str(), 0, size, data.data()) ||
+            !VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &length) || !info) return L"";
+        return std::to_wstring(HIWORD(info->dwFileVersionMS)) + L"." + std::to_wstring(LOWORD(info->dwFileVersionMS)) + L"." +
+               std::to_wstring(HIWORD(info->dwFileVersionLS));
+    }
+
+    void openSettings() {
+        if (quick_ || composing_) return;
+        ensureSettings();
+        if (palette_.isOpen()) palette_.close();
+        closePopups();
+        if (findBar_.visible()) findBar_.close();
+        settingsOpen_ = true;
+        library_.drawerOpen = false;
+        panels_.studying = false;
+        settings_.show(true);
+        library_.settingsShown(true);
+        layout();
+        settings_.focus();
+        trace_.mark("SettingsOpen");
+    }
+
+    void closeSettings() {
+        if (!settingsOpen_) return;
+        settingsOpen_ = false;
+        settings_.show(false);
+        library_.settingsShown(false);
+        layout();
+        if (shownStyle(editor_)) SetFocus(editor_);
+        trace_.mark("SettingsClosed");
+    }
+
+    // chrome=new: the Export sheet, after the save barrier as the classic dialog.
+    void exportFromSheet() {
+        const auto file = publishing::exportSheet(sheetEnv(), preferences_.parent_path(), note_);
+        if (!file) return;
+        exported_ = *file;
+        toast_.show(L"Exported \u201C" + file->filename().wstring() + L"\u201D", L"Show in folder", exportShowCommand);
+        trace_.mark("ExportSaved");
     }
 
     void trashToast() {
@@ -1826,6 +2083,10 @@ private:
             chosen = hotkeyOff;
         }
         CheckMenuRadioItem(hotkeys_, hotkeyDefault, hotkeyOff, chosen, MF_BYCOMMAND);
+        hotkey_ = chosen;
+        // chrome=new remembers the choice; it applies again at the next start.
+        shortcut_ = static_cast<int>(selection - hotkeyDefault);
+        if (modern() && settingsOpen_) savePreferences();
         if (chosen != selection) {
             status(chosen == hotkeyAlternate ? L"Quick Note shortcut changed to Ctrl+Alt+Shift+N."
                                              : L"Shortcut unavailable. Use Start menu Quick Note.");
@@ -1900,7 +2161,11 @@ private:
         if (id == personalFont) {
             auto family = value.family.empty() ? surface_.body : fromUtf8(value.family);
             const auto draft = note_.draft;
-            if (!pickFont(window_, family) || draft != note_.draft || !editable_) return;
+            if (modern()) {
+                const auto chosen = fontSheet(sheetEnv(), family, std::nullopt);
+                if (!chosen || draft != note_.draft || !editable_) return;
+                family = *chosen;
+            } else if (!pickFont(window_, family) || draft != note_.draft || !editable_) return;
             value.face = Face::personal;
             value.family = toUtf8(family);
         } else if (id == ruledPaper) value.ruled = !value.ruled;
@@ -1978,7 +2243,12 @@ private:
             if (!editable_ || composing_) return;
             auto value = fromUtf8(source_);
             const auto draft = note_.draft;
-            if (editSource(window_, value) && draft == note_.draft && editable_ && source_ != toUtf8(value)) {
+            if (modern()) {
+                const auto edited = noteInfo();
+                if (!edited) break;
+                value = *edited;
+            } else if (!editSource(window_, value)) break;
+            if (draft == note_.draft && editable_ && source_ != toUtf8(value)) {
                 source_ = toUtf8(value);
                 changed();
             }
@@ -2048,8 +2318,9 @@ private:
             break;
         }
         case emptyTrashCommand:
-            if (MessageBoxW(window_, L"Permanently remove the notes in Trash?", L"Empty Trash",
-                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) request(Action::emptyTrash);
+            if (confirmed(L"Empty Trash", L"Permanently delete every note in Trash? This cannot be undone.", L"Empty Trash",
+                          true, L"Permanently remove the notes in Trash?", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2))
+                request(Action::emptyTrash);
             break;
         case backupCommand: chooseLibraryFile(false); break;
         case restoreLibraryCommand: chooseLibraryFile(true); break;
@@ -2176,8 +2447,9 @@ private:
         const auto draft = note_.draft;
         if (id == ribbon || id == question) {
             const bool q = id == question;
-            auto label = ask(window_,q ? L"Margin question" : L"Bookmark ribbon",
-                            q ? L"Question about the current paragraph" : L"Ribbon name (optional)",{},!q,512);
+            auto label = askText(q ? L"Margin question" : L"Bookmark ribbon",
+                                 q ? L"Question about the current paragraph" : L"Ribbon name (optional)",{},!q,512,
+                                 modern() ? std::optional(caretAnchor()) : std::nullopt, q ? L"Add question" : L"Add ribbon");
             if (!label || draft != note_.draft || !editable_) return;
             document_.annotate(range,document_.annotations().size(),Annotation{range.start,q,*label});
             changed();
@@ -2209,7 +2481,9 @@ private:
             return;
         }
         if (id == renamePage) {
-            const auto value = ask(window_,L"Rename note",L"Title (clear to use the first line)",manualTitle_,true);
+            if (modern() && !quick_ && note_.id && library_.renameNote(note_.id)) return;
+            const auto value = askText(L"Rename note",L"Title (clear to use the first line)",manualTitle_,true,256,
+                                       modern() ? std::optional(titleAnchor()) : std::nullopt);
             if (value && draft == note_.draft && editable_ && manualTitle_ != *value) {
                 manualTitle_ = *value;
                 refreshTitle();
@@ -2230,9 +2504,10 @@ private:
         }
         LibraryChange change;
         if (id == createBook) {
-            const auto name = ask(window_,L"New notebook",L"Notebook name");
+            if (modern() && library_.newBook()) return;
+            const auto name = askText(L"New notebook",L"Notebook name",{},false,256,{},L"Create");
             if (!name) return;
-            change = {Mutation::create,0,*name};
+            change = {Mutation::create,0,*name,modern() ? newBookLook() : std::nullopt};
         } else if (id == movePage || id == pageUp || id == pageDown) {
             if (!note_.id && !session_.dirty()) {
                 status(L"Write or name this note first.");
@@ -2244,7 +2519,9 @@ private:
                 current.notebook = note_.notebook;
                 current.appearance = appearance_;
                 const auto focus = GetFocus();
-                const auto target = chooseDestination(window_,panels_.page.books,current);
+                const auto target = modern() ?
+                    moveSheet(sheetEnv(), panels_.page.books, note_.notebook, appearance_.has_value(), titleAnchor()) :
+                    chooseDestination(window_,panels_.page.books,current);
                 if (focus && (GetWindowLongW(focus,GWL_STYLE) & WS_VISIBLE)) SetFocus(focus);
                 if (!target) return;
                 restoreSearch_ = focus == panels_.item(searchBox);
@@ -2258,14 +2535,25 @@ private:
             }
             change = {id == bookUp ? Mutation::bookUp : Mutation::bookDown,book->id};
             if (id == renameBook) {
-                const auto name = ask(window_,L"Rename notebook",L"Notebook name",book->title);
+                if (modern() && library_.renameNotebook()) return;
+                const auto name = askText(L"Rename notebook",L"Notebook name",book->title);
                 if (!name) return;
                 change = {Mutation::rename,change.notebook,*name};
             } else if (id == removeBook) {
                 const auto message = L"Remove “" + fromUtf8(book->title) +
                     L"”?\n\nYes moves its notes to Inbox.\nNo sends them to Trash.\nCancel keeps the notebook.";
-                const auto result = MessageBoxW(window_,message.c_str(),L"Remove notebook",
-                                                 MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONWARNING);
+                int result = IDCANCEL;
+                if (modern()) {
+                    ConfirmSpec spec;
+                    spec.title = L"Remove notebook";
+                    spec.message = L"Remove \u201C" + fromUtf8(book->title) + L"\u201D? Its notes can move to Inbox or go to Trash.";
+                    spec.buttons = {{IDCANCEL, L"Cancel", ButtonLook::secondary},
+                                    {IDNO, L"Send notes to Trash", ButtonLook::secondary},
+                                    {IDYES, L"Move notes to Inbox", ButtonLook::primary}};
+                    result = confirmSheet(sheetEnv(), spec);
+                } else {
+                    result = MessageBoxW(window_,message.c_str(),L"Remove notebook",MB_YESNOCANCEL|MB_DEFBUTTON3|MB_ICONWARNING);
+                }
                 if (result != IDYES && result != IDNO) return;
                 change.kind = result == IDYES ? Mutation::remove : Mutation::discard;
             }
@@ -2555,7 +2843,7 @@ private:
             const auto warning = L"This paste would make the note " + std::to_wstring(toUtf8(after).size()) +
                 L" UTF-8 bytes and " + std::to_wstring(std::ranges::count(after, L'\n') + 1) +
                 L" paragraphs. Limits are 4 MiB and 50,000 paragraphs. Save the full text as a copy instead?";
-            if (MessageBoxW(window_, warning.c_str(), L"Paste too large", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            if (confirmed(L"Paste too large", warning, L"Save as a copy\u2026", false, warning, MB_YESNO | MB_ICONINFORMATION))
                 saveCopy(window_, after);
             return;
         }
@@ -2645,8 +2933,11 @@ private:
         if (session_.pending() != Action::none && !recovery) return;
         auto path = chooseBackupFile(window_, restore);
         if (path.empty()) return;
-        if (restore && MessageBoxW(window_, L"Open this backup as the active library? The current library will be kept.",
-                                   L"Restore Paperly Library", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+        if (restore && !confirmed(L"Restore Paperly Library",
+                                  L"Open this backup as the active library? The current library will be kept.",
+                                  L"Open backup", false,
+                                  L"Open this backup as the active library? The current library will be kept.",
+                                  MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2)) return;
         if (recovery) {
             if (session_.dirty() && !saveCopy(window_, readEditor(editor_))) return;
             Work work;
@@ -3096,8 +3387,10 @@ private:
             return;
         }
         if ((errorButtons_ && (session_.dirty() || queued)) &&
-            MessageBoxW(window_, L"Close and discard the unsaved text? Choose No to keep editing or save a copy.",
-                        L"Unsaved Paperly note", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
+            confirmed(L"Unsaved Paperly note", L"Close and discard the unsaved text? Cancel keeps editing, so you can save a copy.",
+                      L"Discard and close", true,
+                      L"Close and discard the unsaved text? Choose No to keep editing or save a copy.",
+                      MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2)) {
             if (!working_) DestroyWindow(window_);
             return;
         }
@@ -3227,6 +3520,11 @@ private:
             status(action == Action::backup ? L"Backing up library…" : L"Checking backup…");
             break;
         case Action::exportText:
+            if (modern()) {
+                enableEditing(true);
+                exportFromSheet();
+                return;
+            }
             export_.open(window_, preferences_.parent_path(), note_);
             enableEditing(true);
             return;
@@ -3300,8 +3598,8 @@ private:
         } else if (chosen > 0 && chosen <= count) {
             const auto id = notes[chosen - 1].id;
             if (trashed) {
-                if (MessageBoxW(window_, L"Restore this note to its notebook?", L"Paperly Trash",
-                                MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                if (confirmed(L"Paperly Trash", L"Restore this note to its notebook?", L"Restore", false,
+                              L"Restore this note to its notebook?", MB_YESNO | MB_ICONQUESTION)) {
                     enableEditing(false);
                     Work work;
                     work.operation = Operation::reinstate;
@@ -3407,22 +3705,38 @@ private:
         AppendMenuW(paperPopup_, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(paperPopup_, MF_STRING, inheritCommand, L"Use notebook &defaults");
         AppendMenuW(paperPopup_, MF_STRING, defaultsCommand, L"&Make default for this notebook");
-        // The ⋯ menu shows View: the paper menu replaces its typeface, title and ruling toggles.
+        // The ⋯ menu shows View: the paper menu replaces its typeface, title and ruling toggles. Since
+        // U4 the theme, motion and writing switches live in Settings, which ⋯ opens; the palette keeps them all.
         for (const UINT id : {readingFont, writingFont, codeFont, personalFont, cursiveTitle, ruledPaper, inheritCommand,
-                              defaultsCommand})
+                              defaultsCommand, systemTheme, lightTheme, darkTheme})
             RemoveMenu(viewMenu_, id, MF_BYCOMMAND);
-        const auto separator = [this](int at) {
-            MENUITEMINFOW info{};
-            info.cbSize = sizeof(info);
-            info.fMask = MIIM_FTYPE;
-            return GetMenuItemInfoW(viewMenu_, static_cast<UINT>(at), TRUE, &info) && (info.fType & MFT_SEPARATOR);
+        const auto detach = [](HMENU menu, HMENU child) {
+            for (int i = GetMenuItemCount(menu) - 1; i >= 0; --i)
+                if (GetSubMenu(menu, i) == child) RemoveMenu(menu, static_cast<UINT>(i), MF_BYPOSITION);
         };
-        for (int i = GetMenuItemCount(viewMenu_) - 1; i > 0; --i)
-            if (separator(i) && separator(i - 1)) RemoveMenu(viewMenu_, static_cast<UINT>(i), MF_BYPOSITION);
-        InsertMenuW(viewMenu_, 4, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(paperPopup_), L"&Paper style");
-        AppendMenuW(viewMenu_, MF_SEPARATOR, 0, nullptr);
-        for (const UINT id : {toolbarCommand, hideToolbarCommand, autoformatCommand})
-            AppendMenuW(viewMenu_, MF_STRING, id, menuText(*lookupCommand(id)).c_str());
+        detach(viewMenu_, motionMenu_);
+        // File keeps capture and export; Back Up, Restore and the Quick Note shortcut are in Settings.
+        const auto file = GetSubMenu(bar_, 0);
+        RemoveMenu(file, backupCommand, MF_BYCOMMAND);
+        RemoveMenu(file, restoreLibraryCommand, MF_BYCOMMAND);
+        detach(file, hotkeys_);
+        ModifyMenuW(GetSubMenu(bar_, 1), sourceCommand, MF_BYCOMMAND | MF_STRING, sourceCommand, L"Note &info...");
+        const auto tidy = [](HMENU menu) {
+            const auto separator = [menu](int at) {
+                MENUITEMINFOW info{};
+                info.cbSize = sizeof(info);
+                info.fMask = MIIM_FTYPE;
+                return GetMenuItemInfoW(menu, static_cast<UINT>(at), TRUE, &info) && (info.fType & MFT_SEPARATOR);
+            };
+            for (int i = GetMenuItemCount(menu) - 1; i > 0; --i)
+                if (separator(i) && separator(i - 1)) RemoveMenu(menu, static_cast<UINT>(i), MF_BYPOSITION);
+            while (GetMenuItemCount(menu) > 0 && separator(0)) RemoveMenu(menu, 0, MF_BYPOSITION);
+            while (GetMenuItemCount(menu) > 0 && separator(GetMenuItemCount(menu) - 1))
+                RemoveMenu(menu, static_cast<UINT>(GetMenuItemCount(menu) - 1), MF_BYPOSITION);
+        };
+        tidy(viewMenu_);
+        tidy(file);
+        InsertMenuW(viewMenu_, 0, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(paperPopup_), L"&Paper style");
     }
 
     // Paper presets in the existing appearance token: Notebook is Segoe Print, ruled, with a
@@ -4050,7 +4364,12 @@ private:
     std::wstring waitingInput_;
     std::function<void()> checkpointEdit_;
     TextRange checkpointRange_{};
+    int newPaper_{-1}, shortcut_{};
+    UINT hotkey_{hotkeyOff};
+    SettingsView settings_;
+    bool settingsOpen_{};
     publishing::Export export_;
+    std::filesystem::path exported_;
     std::filesystem::path pendingFile_;
     Session session_;
     NoteId loadId_{};

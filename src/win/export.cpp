@@ -158,7 +158,9 @@ void createPrivate(const fs::path& path) {
     require(ok!=FALSE);
 }
 
-void child(const fs::path& root,int fmt,int page,std::atomic_bool& cancel) {
+}
+
+void runHelper(const fs::path& root,int fmt,int page,std::atomic_bool& cancel) {
     std::wstring exe(32768,0);
     exe.resize(GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size())));
     const auto path=fs::path(exe).parent_path()/"export"/(std::wstring(formats[fmt])+L".exe");
@@ -187,6 +189,61 @@ void child(const fs::path& root,int fmt,int page,std::atomic_bool& cancel) {
     DWORD code{};
     require(GetExitCodeProcess(pi.hProcess,&code) && !code);
 }
+
+const wchar_t* formatExtension(int format) { return formats[std::clamp(format,0,2)]; }
+
+fs::path createJob(const fs::path& profile,const std::string& id) {
+    const auto base=profile/L"exports";
+    fs::create_directories(base);
+    require(!(GetFileAttributesW(base.c_str())&FILE_ATTRIBUTE_REPARSE_POINT));
+    const auto job=base/("job-"+id);
+    createPrivate(job);
+    std::ofstream(job/"paperly.job").put('1');
+    return job;
+}
+
+void retune(const fs::path& root,const Options& o) {
+    {
+        auto db=sql::open(path8(root/"job.db"),SQLITE_OPEN_READWRITE);
+        Statement update(db.get(),"UPDATE options SET format=?,questions=?,lf=?,letter=?,dark=?,ruled=?,handwriting=?,"
+                                  "notebook=?,title=?,author=?,locale=?");
+        int i=0;
+        for(auto v:{o.format,o.questions,o.lf,o.letter,o.dark,o.ruled,o.handwriting,o.notebook}) update.bind(++i,v);
+        for(const auto* v:{&o.title,&o.author,&o.locale}) update.bind(++i,*v);
+        update.next();
+    }
+    for(const auto* name:{L"result",L"page",L"progress",L"warning",L"cancel"}) {
+        std::error_code ec;
+        fs::remove(root/name,ec);
+    }
+}
+
+PagePixels readPage(const fs::path& root) {
+    PagePixels page;
+    std::ifstream file(root/"page",std::ios::binary);
+    file.read(reinterpret_cast<char*>(&page.count),4);
+    file.read(reinterpret_cast<char*>(&page.height),4);
+    require(page.count>0 && page.height>0 && page.height<1900);
+    page.pixels.resize(1050*static_cast<std::size_t>(page.height)*4);
+    file.read(reinterpret_cast<char*>(page.pixels.data()),static_cast<std::streamsize>(page.pixels.size()));
+    require(file.good());
+    std::ifstream(root/"warning")>>page.warningChapter>>page.warningBlock;
+    return page;
+}
+
+void drawPage(HDC dc,const RECT& r,const PagePixels& page,COLORREF background) {
+    SetDCBrushColor(dc,background);
+    FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    if(page.pixels.empty()) return;
+    BITMAPINFO info{};
+    auto& h=info.bmiHeader;
+    h.biSize=sizeof(h); h.biWidth=1050; h.biHeight=-page.height; h.biPlanes=1; h.biBitCount=32;
+    auto scale=std::min((r.right-r.left-10)/1050.0,(r.bottom-r.top-10)/double(page.height));
+    const int w=static_cast<int>(1050*scale),v=static_cast<int>(page.height*scale);
+    SetStretchBltMode(dc,HALFTONE);
+    SetBrushOrgEx(dc,0,0,nullptr);
+    StretchDIBits(dc,r.left+(r.right-r.left-w)/2,r.top+(r.bottom-r.top-v)/2,w,v,0,0,1050,page.height,
+                  page.pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
 }
 
 Export::~Export() {
@@ -223,13 +280,7 @@ void Export::open(HWND owner,const fs::path& profile,const Note& note) try {
     if(result==IDCANCEL) return;
     require(result==IDOK);
     options_=std::move(setup.result);
-    const auto base=profile/L"exports";
-    fs::create_directories(base);
-    require(!(GetFileAttributesW(base.c_str())&FILE_ATTRIBUTE_REPARSE_POINT));
-    const auto job=base/("job-"+options_.id);
-    createPrivate(job);
-    root_=job;
-    std::ofstream(root_/"paperly.job").put('1');
+    root_=createJob(profile,options_.id);
     page_=height_=done_=0;
     count_=static_cast<int>(options_.order.size());
     cancel_=saved_=replace_=false;
@@ -260,7 +311,7 @@ void Export::start(int page) {
                 state_=rendering;
             }
             require(!cancel_);
-            child(root_,options_.format,page,cancel_);
+            runHelper(root_,options_.format,page,cancel_);
             state_=generated;
         } catch(...) {state_=failed;}
     });
@@ -310,130 +361,128 @@ void Export::tick() {
     } else display();
 }
 
+std::wstring showText(HWND view,const fs::path& root,const Options& options,int chapter,bool large,bool narrow,
+                      int& chapters) {
+    std::wstring msg;
+    chapters=static_cast<int>(options.order.size());
+    std::wstring text;
+    std::vector<BlockStyle> styles;
+    std::vector<InlineSpan> spans;
+    if(!options.format) {
+        std::ifstream file(root/"result",std::ios::binary);
+        std::string bytes(65540,0);
+        file.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+        auto size=static_cast<std::size_t>(file.gcount());
+        if(size>65536) {
+            size=65536;
+            while((bytes[size]&192)==128) --size;
+        }
+        text=logicalLines(fromUtf8(std::string_view(bytes).substr(0,size)));
+        msg=options.lf?L"UTF-8   ·   LF":L"UTF-8   ·   CRLF";
+        if(fs::file_size(root/"result")>size) msg+=L"   ·   First 64 KiB shown";
+    } else {
+        msg=L"Approximate EPUB layout   ·   Chapter "+std::to_wstring(chapter+1)+L" of "+std::to_wstring(chapters);
+        auto db=openJob(root);
+        Statement name(db.get(),"SELECT title FROM chapters WHERE seq=?");
+        name.bind(1,chapter+1);
+        require(name.next());
+        const auto chapterTitle=name.string(0);
+        Statement rows(db.get(),"SELECT seq,role,alignment,depth,body FROM paragraphs WHERE chapter=? ORDER BY seq");
+        rows.bind(1,chapter+1);
+        Statement runs(db.get(),"SELECT start,stop,kind FROM runs WHERE chapter=? AND seq=?");
+        Statement marks(db.get(),"SELECT seq,label FROM questions WHERE chapter=? AND seq>0 ORDER BY seq,rowid");
+        marks.bind(1,chapter+1);
+        bool mark=options.questions && marks.next();
+        auto question=[&]{
+            text+=L"\nQuestion · "+fromUtf8(marks.string(1));
+            styles.push_back({Role::quote});
+            mark=marks.next();
+        };
+        bool clipped=false;
+        while(rows.next()) {
+            auto str=rows.string(4);
+            if(text.size()>32000 || styles.size()>=400) {clipped=true; break;}
+            auto role=static_cast<Role>(rows.number(1));
+            if(styles.empty()) {
+                if(isHeadingText(role,str,chapterTitle)) role=Role::title;
+                else {
+                    text=chapterTitle.empty()?L"Untitled":fromUtf8(chapterTitle);
+                    styles.push_back({Role::title});
+                }
+            }
+            if(!styles.empty()) text+=L'\n';
+            const int offset=static_cast<int>(text.size());
+            auto body=fromUtf8(str);
+            if(body.size()>32000) {
+                body.resize(32000);
+                if(IS_HIGH_SURROGATE(body.back())) body.pop_back();
+                clipped=true;
+            }
+            text+=body;
+            styles.push_back({role,static_cast<Alignment>(rows.number(2)),
+                              static_cast<int>(rows.number(3))});
+            runs.bind(1,chapter+1); runs.bind(2,rows.number(0));
+            while(!clipped && runs.next()) {
+                auto at=[&](int col){return offset+static_cast<int>(fromUtf8(std::string_view(str).substr(0,runs.number(col))).size());};
+                spans.push_back({at(0),at(1),static_cast<SpanKind>(runs.number(2)),{}});
+            }
+            runs.reset();
+            while(mark && options.questions==1 && marks.number(0)==rows.number(0)) question();
+            if(clipped) break;
+        }
+        while(mark && !clipped && text.size()<32000) question();
+        if(clipped || mark) msg+=L"   ·   Excerpt";
+    }
+    SendMessageW(view,WM_SETREDRAW,FALSE,0);
+    EditorDocument doc;
+    doc.reset({text.begin(),text.end()},{},std::move(spans),std::move(styles));
+    Surface surface;
+    Appearance look;
+    look.ruled=look.cursive=false;
+    look.face=!options.format?Face::mono:options.handwriting?Face::handwriting:Face::reading;
+    surface.resolve(look,false,false);
+    surface.zoom=large?150:100;
+    surface.prepare(view);
+    SetWindowTextW(view,editorLines(text).c_str());
+    surface.project(view,doc,0,SIZE_MAX,true);
+    RECT bounds{};
+    GetClientRect(view,&bounds);
+    int margin=narrow?bounds.right/5:9;
+    InflateRect(&bounds,-margin,-7);
+    SendMessageW(view,EM_SETRECT,0,reinterpret_cast<LPARAM>(&bounds));
+    SendMessageW(view,EM_SETSEL,0,0);
+    SendMessageW(view,WM_SETREDRAW,TRUE,0);
+    InvalidateRect(view,nullptr,TRUE);
+    return msg;
+}
+
 void Export::display() {
     std::wstring msg;
     if(options_.format==1) {
-        std::ifstream file(root_/"page",std::ios::binary);
-        file.read(reinterpret_cast<char*>(&count_),4);
-        file.read(reinterpret_cast<char*>(&height_),4);
-        require(count_>page_ && height_>0 && height_<1900);
-        pixels_.resize(1050*height_*4);
-        file.read(reinterpret_cast<char*>(pixels_.data()),static_cast<std::streamsize>(pixels_.size()));
-        require(file.good());
+        auto page=readPage(root_);
+        require(page.count>page_);
+        count_=page.count;
+        height_=page.height;
+        pixels_=std::move(page.pixels);
         InvalidateRect(GetDlgItem(dialog_,canvas),nullptr,FALSE);
         msg=L"PDF preview   ·   Page "+std::to_wstring(page_+1)+L" of "+std::to_wstring(count_);
-        int ch{},block{};
-        if(std::ifstream(root_/"warning")>>ch>>block)
-            msg+=L"   ·   Missing glyphs in chapter "+std::to_wstring(ch)+L", paragraph "+std::to_wstring(block)+
-                 L". Try another font or export as EPUB.";
+        if(page.warningChapter || page.warningBlock)
+            msg+=L"   ·   Missing glyphs in chapter "+std::to_wstring(page.warningChapter)+L", paragraph "+
+                 std::to_wstring(page.warningBlock)+L". Try another font or export as EPUB.";
     } else {
-        auto view=GetDlgItem(dialog_,content);
-        std::wstring text;
-        std::vector<BlockStyle> styles;
-        std::vector<InlineSpan> spans;
-        if(!options_.format) {
-            std::ifstream file(root_/"result",std::ios::binary);
-            std::string bytes(65540,0);
-            file.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
-            auto size=static_cast<std::size_t>(file.gcount());
-            if(size>65536) {
-                size=65536;
-                while((bytes[size]&192)==128) --size;
-            }
-            text=logicalLines(fromUtf8(std::string_view(bytes).substr(0,size)));
-            msg=options_.lf?L"UTF-8   ·   LF":L"UTF-8   ·   CRLF";
-            if(fs::file_size(root_/"result")>size) msg+=L"   ·   First 64 KiB shown";
-        } else {
-            msg=L"Approximate EPUB layout   ·   Chapter "+std::to_wstring(page_+1)+L" of "+std::to_wstring(count_);
-            auto db=openJob(root_);
-            Statement name(db.get(),"SELECT title FROM chapters WHERE seq=?");
-            name.bind(1,page_+1);
-            require(name.next());
-            const auto chapterTitle=name.string(0);
-            Statement rows(db.get(),"SELECT seq,role,alignment,depth,body FROM paragraphs WHERE chapter=? ORDER BY seq");
-            rows.bind(1,page_+1);
-            Statement runs(db.get(),"SELECT start,stop,kind FROM runs WHERE chapter=? AND seq=?");
-            Statement marks(db.get(),"SELECT seq,label FROM questions WHERE chapter=? AND seq>0 ORDER BY seq,rowid");
-            marks.bind(1,page_+1);
-            bool mark=options_.questions && marks.next();
-            auto question=[&]{
-                text+=L"\nQuestion · "+fromUtf8(marks.string(1));
-                styles.push_back({Role::quote});
-                mark=marks.next();
-            };
-            bool clipped=false;
-            while(rows.next()) {
-                auto str=rows.string(4);
-                if(text.size()>32000 || styles.size()>=400) {clipped=true; break;}
-                auto role=static_cast<Role>(rows.number(1));
-                if(styles.empty()) {
-                    if(isHeadingText(role,str,chapterTitle)) role=Role::title;
-                    else {
-                        text=chapterTitle.empty()?L"Untitled":fromUtf8(chapterTitle);
-                        styles.push_back({Role::title});
-                    }
-                }
-                if(!styles.empty()) text+=L'\n';
-                const int offset=static_cast<int>(text.size());
-                auto body=fromUtf8(str);
-                if(body.size()>32000) {
-                    body.resize(32000);
-                    if(IS_HIGH_SURROGATE(body.back())) body.pop_back();
-                    clipped=true;
-                }
-                text+=body;
-                styles.push_back({role,static_cast<Alignment>(rows.number(2)),
-                                  static_cast<int>(rows.number(3))});
-                runs.bind(1,page_+1); runs.bind(2,rows.number(0));
-                while(!clipped && runs.next()) {
-                    auto at=[&](int col){return offset+static_cast<int>(fromUtf8(std::string_view(str).substr(0,runs.number(col))).size());};
-                    spans.push_back({at(0),at(1),static_cast<SpanKind>(runs.number(2)),{}});
-                }
-                runs.reset();
-                while(mark && options_.questions==1 && marks.number(0)==rows.number(0)) question();
-                if(clipped) break;
-            }
-            while(mark && !clipped && text.size()<32000) question();
-            if(clipped || mark) msg+=L"   ·   Excerpt";
-        }
-        SendMessageW(view,WM_SETREDRAW,FALSE,0);
-        EditorDocument doc;
-        doc.reset({text.begin(),text.end()},{},std::move(spans),std::move(styles));
-        Surface surface;
-        Appearance look;
-        look.ruled=look.cursive=false;
-        look.face=!options_.format?Face::mono:options_.handwriting?Face::handwriting:Face::reading;
-        surface.resolve(look,false,false);
-        surface.zoom=IsDlgButtonChecked(dialog_,large)?150:100;
-        surface.prepare(view);
-        SetWindowTextW(view,editorLines(text).c_str());
-        surface.project(view,doc,0,SIZE_MAX,true);
-        RECT bounds{};
-        GetClientRect(view,&bounds);
-        int margin=IsDlgButtonChecked(dialog_,narrow)?bounds.right/5:9;
-        InflateRect(&bounds,-margin,-7);
-        SendMessageW(view,EM_SETRECT,0,reinterpret_cast<LPARAM>(&bounds));
-        SendMessageW(view,EM_SETSEL,0,0);
-        SendMessageW(view,WM_SETREDRAW,TRUE,0);
-        InvalidateRect(view,nullptr,TRUE);
+        msg=showText(GetDlgItem(dialog_,content),root_,options_,page_,IsDlgButtonChecked(dialog_,large),
+                     IsDlgButtonChecked(dialog_,narrow),count_);
     }
     SetDlgItemTextW(dialog_,status,msg.c_str());
     enable(true);
 }
 
 void Export::draw(const DRAWITEMSTRUCT& item) {
-    RECT r=item.rcItem;
-    FillRect(item.hDC,&r,GetSysColorBrush(COLOR_APPWORKSPACE));
-    if(pixels_.empty()) return;
-    BITMAPINFO info{};
-    auto& h=info.bmiHeader;
-    h.biSize=sizeof(h); h.biWidth=1050; h.biHeight=-height_; h.biPlanes=1; h.biBitCount=32;
-    auto scale=std::min((r.right-10)/1050.0,(r.bottom-10)/double(height_));
-    const int w=static_cast<int>(1050*scale),v=static_cast<int>(height_*scale);
-    SetStretchBltMode(item.hDC,HALFTONE);
-    SetBrushOrgEx(item.hDC,0,0,nullptr);
-    StretchDIBits(item.hDC,(r.right-w)/2,(r.bottom-v)/2,w,v,0,0,1050,height_,
-                  pixels_.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+    PagePixels page;
+    page.height=height_;
+    page.pixels.swap(pixels_);
+    drawPage(item.hDC,item.rcItem,page,GetSysColor(COLOR_APPWORKSPACE));
+    pixels_.swap(page.pixels);
 }
 
 void Export::save() {

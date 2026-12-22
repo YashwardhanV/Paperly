@@ -12,11 +12,14 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace paperly {
 constexpr int librarySidebarId = 1, libraryNotesId = 2;
+// U4: the inline name field over a note or notebook row, and the Settings row.
+constexpr int libraryEditId = 3, librarySettingsId = 4;
 
 enum class LibraryMode : unsigned char { full, rail, drawer };
 
@@ -26,6 +29,10 @@ public:
         // Sends a command to the window: openHit, newPage, createBook, row commands.
         std::function<void(UINT)> command;
         std::function<void(const char*)> trace;
+        // U4 inline edits and drag and drop. renameBook with book 0 creates a notebook.
+        std::function<void(NoteId note, const std::string& title)> renameNote;
+        std::function<void(NoteId book, const std::string& name)> renameBook;
+        std::function<void(NoteId note, NoteId book)> moveNote;
     };
 
     LibraryView() = default;
@@ -54,8 +61,28 @@ public:
     HWND menuButton() const { return more_.handle(); }
     bool drawerOpen{};
 
+    // U4. Inline rename of the selected note row, of the selected notebook, and a new notebook
+    // row. Each returns false when the row is not on screen, so the window asks in a sheet.
+    bool renameSelected();
+    bool renameNote(NoteId note);
+    bool renameNotebook();
+    bool newBook();
+    bool editing() const { return edit_ != nullptr; }
+    bool ownsEdit(HWND window) const { return edit_ && window == edit_; }
+    // Keys for the inline field: Enter keeps the name, Esc drops it. Always consumed.
+    bool editKey(MSG& message);
+    void endEdit(bool commit);
+    // The selected note row on screen, to anchor a popover; nothing when it is not visible.
+    std::optional<RECT> selectedRow() const;
+    // The Settings row shows as chosen while Settings is open, and the note list steps aside.
+    void settingsShown(bool shown);
+    // The sidebar's own width at a client width: what stays beside Settings.
+    int sidebarWidth(int clientWidth) const;
+    HWND settingsButton() const { return settings_.handle(); }
+
 private:
-    enum class Place : unsigned char { inbox, recent, trash, header, book };
+    enum class Place : unsigned char { inbox, recent, trash, header, book, draft };
+    enum class Editing : unsigned char { none, note, book, draft };
     struct Side {
         Place kind{};
         NoteId id{};
@@ -83,6 +110,12 @@ private:
     void noteMenu(POINT at);
     void rememberScroll();
     void keepDetails();
+    bool beginEdit(Editing kind, HWND list, int row, NoteId id, const std::wstring& text);
+    void placeEdit();
+    RECT editArea() const;
+    void dragOver(POINT screen);
+    void endDrag(bool drop);
+    int sideAt(POINT screen) const;
     int d(int value) const;
     bool ordered() const { return model_->query.notebook > 0; }
 
@@ -92,7 +125,7 @@ private:
     const Theme* theme_{};
     ChromeFonts* fonts_{};
     Host host_;
-    ChromeButton newNote_, more_;
+    ChromeButton newNote_, more_, settings_;
     Canvas canvas_, sideCanvas_, rowCanvas_;
     HBRUSH mica_{}, surface_{};
     LibraryMode mode_{LibraryMode::full};
@@ -103,5 +136,16 @@ private:
     NoteId keepNote_{};
     int hot_{-1};
     bool updating_{}, tracking_{}, refilled_{};
+    // Inline edit.
+    HWND edit_{}, editList_{};
+    Editing editing_{};
+    NoteId editId_{};
+    int editRow_{-1};
+    std::wstring original_;
+    HBRUSH field_{};
+    // Dragging a note onto a notebook.
+    bool dragging_{};
+    NoteId dragNote_{}, dragFrom_{};
+    int dropRow_{-1};
 };
 }

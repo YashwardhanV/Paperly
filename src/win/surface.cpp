@@ -146,6 +146,21 @@ bool pickFont(HWND owner, std::wstring& family) {
                            reinterpret_cast<LPARAM>(&picker)) == IDOK;
 }
 
+std::vector<std::wstring> writingFaces() {
+    std::vector<std::wstring> faces;
+    LOGFONTW query{};
+    query.lfCharSet = DEFAULT_CHARSET;
+    const auto dc = GetDC(nullptr);
+    EnumFontFamiliesExW(dc, &query, [](const LOGFONTW* face, const TEXTMETRICW*, DWORD, LPARAM param) -> int {
+        if (*face->lfFaceName != L'@') reinterpret_cast<std::vector<std::wstring>*>(param)->push_back(face->lfFaceName);
+        return 1;
+    }, reinterpret_cast<LPARAM>(&faces), 0);
+    ReleaseDC(nullptr, dc);
+    std::ranges::sort(faces, [](const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+    faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
+    return faces;
+}
+
 bool editSource(HWND owner, std::wstring& value) {
     Picker picker{value};
     return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SOURCE), owner, settings,

@@ -60,6 +60,8 @@ Icon commandIcon(UINT id) {
     case darkTheme: return Icon::moon;
     case saveCommand: return Icon::check;
     case sourceCommand: return Icon::link;
+    case settingsCommand: return Icon::settings;
+    case noteInfoCommand: return Icon::info;
     case commandPalette: return Icon::keyboard;
     default: break;
     }

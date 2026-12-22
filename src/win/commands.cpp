@@ -168,6 +168,13 @@ constexpr CommandInfo table[] = {
     {copyMarkdown, Menu::none, L"Copy as &Markdown", L"Copy as Markdown", L"md clipboard ai chat", {}, modern, nullptr},
     {copyCodeCommand, Menu::none, L"Copy code &block", L"Copy code block", L"clipboard snippet", {}, modern, whenInCode},
     {dateCommand, Menu::none, L"Insert today's &date", L"Insert today's date", L"date today time stamp", {}, modern, nullptr},
+
+    // chrome=new U4.
+    {settingsCommand, Menu::none, L"&Settings", L"Open Settings", L"preferences options appearance backup shortcut motion",
+     {ctrl(VK_OEM_COMMA)}, modern | normalOnly, nullptr},
+    {noteInfoCommand, Menu::none, L"Note &info", L"Note info", L"source url reference created words versions details",
+     {}, modern, nullptr},
+    {exportShowCommand, Menu::none, L"Show in folder", L"Show the exported file", L"", {}, contextual | modern, nullptr},
 };
 
 // {id, none}: command. {0, none}: separator. {0, submenu}: submenu.
@@ -275,6 +282,7 @@ std::wstring shortcutText(Key key) {
     case VK_OEM_MINUS: text += L"-"; break;
     case VK_OEM_2: text += L"/"; break;
     case VK_OEM_PERIOD: text += L"."; break;
+    case VK_OEM_COMMA: text += L","; break;
     case VK_ADD: text += L"Num +"; break;
     case VK_SUBTRACT: text += L"Num -"; break;
     case VK_RETURN: text += L"Enter"; break;

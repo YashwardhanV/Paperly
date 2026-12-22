@@ -248,10 +248,21 @@ U4 removes every `DIALOGEX` box from `Paperly.rc`. Each one becomes an in-place 
 
 **Exit gate**
 
-- [ ] `tests/export_ui.py` drives the new sheet and still checks the real Save As picker, sharing violations and cancel.
-- [ ] Every sheet can be finished keyboard-only; Esc always returns focus to where it was.
-- [ ] No white dialog appears in dark mode anywhere, checked by screenshots of each sheet in both themes.
+- [x] `tests/export_ui.py` drives the new sheet and still checks the real Save As picker, sharing violations and cancel.
+- [x] Every sheet can be finished keyboard-only; Esc always returns focus to where it was.
+- [x] No white dialog appears in dark mode anywhere, checked by screenshots of each sheet in both themes.
+  - `tests/ui_sheets.py screens` reads the panel and field pixels. Revision mode (U5), Version preview (U6) and the Study panel's controls (U5) are still the classic ones.
 - [ ] `Paperly.rc` holds only the manifest, version resources, \`IDD\_REVIEW\` (removed in U5) and \`IDD\_REVISION\` (removed in U6).
+  - Moved to U7: `chrome=classic` still uses these dialogs. `chrome=new` opens only those two.
+
+**Status (22 December 2026).** U4 is built on `ui/u4-sheets-settings`. The desktop checks (Narrator, high contrast, scaling, and dragging with a real pointer) are open in [TODO](../TODO.md#ui-rebuild--plan); evidence is in [progress](../PROGRESS.md#ui-u4). Deviations:
+
+- Classic keeps its dialogs until U7, as it kept its menus in U1.
+- Editing waits while the Export sheet is open. The notes are copied again only when the selection or order changes; a format option only renders again.
+- Confirmations that were message boxes are sheets too. U7 still turns some of them into Undo toasts.
+- Sheets use Windows 11's own corner radius instead of 12 DIP; on Windows 10 their corners are square.
+- Automatic backups wait for U6. The notebook Quick Note opens in, and the Keyboard section, wait for U7.
+- Settings offers Notebook, Clean and Study for new notebooks. Night is the dark theme, so it is the Dark choice.
 
 ## Phase U5 · Study and spaced review
 

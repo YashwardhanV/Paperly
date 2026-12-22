@@ -12,9 +12,9 @@ import sys
 import time
 from pathlib import Path
 
-from capture import (EDITOR, Harness, Memory, bind, find_window, get_item, logical, memory_info, move_window,
-                     report_latency, send, state, text, until, user, window)
-from library_ui import accept, dialog, focus, seed as seed_benchmark, set_text
+from capture import (EDITOR, WM_COMMAND, Harness, Memory, bind, checked, find_window, get_item, logical, memory_info,
+                     move_window, post, report_latency, send, state, text, until, user, window)
+from library_ui import accept, focus, seed as seed_benchmark, set_text
 from ui_chrome import (INBOX, LIBRARY_NOTES, LIBRARY_SIDEBAR, ROW_MOVE, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
                        VK_F2, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, command, count, modern, press,
                        marks, press_held, row_text, rows, seed_study, selected, window_rect, window_visible)
@@ -23,6 +23,8 @@ find_child = bind(user, "FindWindowExW", window, window, window, W.LPCWSTR, W.LP
 dpi_for = bind(user, "GetDpiForWindow", W.UINT, window)
 WM_CHAR = 0x0102
 WM_NULL = 0x0000
+INLINE_FIELD = 3
+CREATE_BOOK, RENAME_BOOK, REMOVE_BOOK = 411, 412, 413
 ROW = re.compile(r"^Collections Framework, Java Notes, today \d{1,2}:\d{2}( ?[AP]M)?, 1 ribbon, 2 questions(, open)?$")
 
 
@@ -71,10 +73,20 @@ def select_title(app, notes, title):
     raise AssertionError(f"{title} not selectable: {titles(app, notes)}")
 
 
-def prompt_value(caption, value):
-    dlg = until(lambda: find_window("#32770", caption), caption)
-    set_text(get_item(dlg, 331), value)
-    accept(dlg)
+def inline_value(container, value):
+    """U4: F2 opens a name field over the row; Enter keeps the text."""
+    field = until(lambda: get_item(container, INLINE_FIELD), "inline name field")
+    set_text(field, value)
+    press(field, VK_RETURN)
+    until(lambda: not get_item(container, INLINE_FIELD), "inline field closes")
+
+
+def sheet(caption):
+    # The panel exists before its controls: wait until it is shown.
+    def ready():
+        handle = find_window("Paperly.Sheet", caption)
+        return handle if handle and window_visible(handle) else None
+    return until(ready, caption)
 
 
 def journey(h, results):
@@ -114,13 +126,13 @@ def journey(h, results):
     until(lambda: focus(app) == notes, "list focus")
     select_title(app, notes, "Generics")
     press(notes, VK_F2)
-    prompt_value("Rename note", "Java Generics")
+    inline_value(notes, "Java Generics")
     until(lambda: "Java Generics" in titles(app, notes), "rename open note")
-    command(frame, INBOX)
-    until(lambda: focus(app) == notes, "list focus")
+    # The name field gives focus back to its row, so renaming several notes needs no extra keys.
+    until(lambda: focus(app) == notes, "focus stays in the list")
     select_title(app, notes, "Streams and lambdas")
     press(notes, VK_F2)
-    prompt_value("Rename note", "Streams")
+    inline_value(notes, "Streams")
     until(lambda: "Streams" in titles(app, notes), "rename other note")
     assert logical(text(editor)).startswith("Generics"), "the open note keeps its text"
 
@@ -132,11 +144,13 @@ def journey(h, results):
 
     # Move to another notebook (the row menu's Move to…).
     select_title(app, notes, "Streams")
-    accept(dialog(frame, ROW_MOVE, "Move note"))
+    checked(post(frame, WM_COMMAND, ROW_MOVE, 0))
+    accept(sheet("Move note"))
     until(lambda: titles(app, notes) == ["Collections Framework", "Java Generics"], "moved out")
 
-    # Trash with Delete, then Undo from the toast with Ctrl+Z.
-    command(frame, INBOX)
+    # Trash with Delete, then Undo from the toast with Ctrl+Z. The Move sheet gave focus back to the list.
+    if focus(app) != notes:
+        command(frame, INBOX)
     until(lambda: focus(app) == notes, "list focus")
     select_title(app, notes, "Collections Framework")
     press(notes, VK_DELETE)
@@ -173,9 +187,22 @@ def journey(h, results):
     until(lambda: titles(app, notes) == ["Cell structure"], "in Trash")
     select_title(app, notes, "Cell structure")
     press(notes, VK_DELETE)
-    accept(until(lambda: find_window("#32770", "Delete forever"), "confirm"), 6)
+    accept(sheet("Delete forever"), 6)
     until(lambda: count(notes) == 0, "deleted forever")
     results["row actions"] = "open, rename (open and other note), reorder, move, trash, undo, restore, delete forever"
+
+    # U4: a new notebook row in the sidebar, rename it there, then remove it with a sheet.
+    checked(post(frame, WM_COMMAND, CREATE_BOOK, 0))
+    inline_value(sidebar, "Chemistry")
+    until(lambda: any(v.startswith("Chemistry, notebook, 0 notes") for v in rows(app, sidebar)), "new notebook row")
+    choose_place(app, sidebar, "Chemistry")
+    press(sidebar, VK_F2)
+    inline_value(sidebar, "Organic chemistry")
+    until(lambda: any(v.startswith("Organic chemistry, notebook") for v in rows(app, sidebar)), "notebook renamed inline")
+    checked(post(frame, WM_COMMAND, REMOVE_BOOK, 0))
+    accept(sheet("Remove notebook"), 6)
+    until(lambda: not any(v.startswith("Organic chemistry") for v in rows(app, sidebar)), "notebook removed")
+    results["sidebar names"] = "new notebook row, inline rename, Remove notebook sheet"
 
     # Responsive widths: rail, then drawer opened with Ctrl+O and closed with Esc.
     size(frame, 1000, 760)

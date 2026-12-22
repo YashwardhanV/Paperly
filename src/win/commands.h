@@ -37,6 +37,8 @@ constexpr UINT motionBase = 290;
 constexpr UINT toolbarCommand = 300, hideToolbarCommand = 301, autoformatCommand = 302, paperBase = 303;
 constexpr UINT paperMenu = 307, styleMenu = 308, alignMenu = 309, bubbleCommand = 310, copyMarkdown = 311;
 constexpr UINT copyCodeCommand = 312, dateCommand = 313, toolbarOverflow = 314;
+// chrome=new U4: the Settings page and Note info.
+constexpr UINT settingsCommand = 315, noteInfoCommand = 316, exportShowCommand = 317;
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {

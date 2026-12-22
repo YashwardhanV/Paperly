@@ -74,3 +74,11 @@ target_compile_definitions(paperly_shortcuts_test PRIVATE NOMINMAX)
 target_link_libraries(paperly_shortcuts_test PRIVATE paperly_store)
 paperly_first_party(paperly_shortcuts_test)
 add_test(NAME ui_shortcuts COMMAND paperly_shortcuts_test)
+
+# U4: writing.ini through Preferences, shared by the window and the Settings page.
+add_executable(paperly_preferences_test preferences_test.cpp ../src/win/preferences.cpp)
+target_include_directories(paperly_preferences_test PRIVATE ../src/win)
+target_compile_definitions(paperly_preferences_test PRIVATE ${PAPERLY_UI_DEFINITIONS})
+target_link_libraries(paperly_preferences_test PRIVATE kernel32)
+paperly_first_party(paperly_preferences_test)
+add_test(NAME ui_preferences COMMAND paperly_preferences_test)

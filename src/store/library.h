@@ -17,6 +17,8 @@ struct LibraryChange {
     Mutation kind{};
     NoteId notebook{};
     std::string name{};
+    // create: the new notebook's look. Without one it copies Inbox, as before U4.
+    std::optional<Appearance> defaults{};
 };
 // typing: words, with a prefix match on the last word only (the word still being typed).
 enum class SearchMode { words, prefix, literal, typing };
@@ -64,6 +66,13 @@ struct Page {
     std::vector<std::pair<NoteId,int>> counts;
     int trashed{}, total{};
 };
+// Note info (U4): when a note was first and last saved, and how many versions it keeps.
+struct NoteFacts {
+    std::string created, edited;  // SQLite UTC text; empty when the note has no revision yet.
+    int versions{};
+};
+NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note);
+
 using Progress = std::function<void(int scanned, int found)>;
 Page browse(const std::filesystem::path& directory, const LibraryQuery& query,
             const std::function<bool()>& cancelled = {}, const Progress& progress = {});

@@ -215,6 +215,26 @@ void listing(const fs::path& path) {
     check(page.hits.size() == 1 && page.hits[0].note == second.id && !store.load(first.id),"purge one");
 }
 
+// U4: a new notebook can start with a paper of its own, and Note info reads a note's facts.
+void settingsAndInfo(const fs::path& path) {
+    Store store(path);
+    Appearance clean{Face::reading,Ink::automatic,false,false};
+    const auto inbox = store.defaults(1);
+    const auto plain = store.organize(0,{Mutation::create,0,"Copies Inbox"});
+    const auto chosen = store.organize(0,{Mutation::create,0,"Clean paper",clean});
+    check(store.defaults(plain) == inbox,"a new notebook copies Inbox without a choice");
+    check(store.defaults(chosen) == clean,"a new notebook takes the chosen paper");
+    check(noteFacts(path,0).versions == 0 && noteFacts(path,0).created.empty(),"an unsaved note has no facts");
+    Note note{0,0,"facts","First\nSecond\n","First"};
+    note = store.save(note,"f1");
+    store.checkpoint(note.id);
+    note.body = "First\nSecond, edited\n";
+    note = store.save(note,"f2");
+    store.checkpoint(note.id);
+    const auto facts = noteFacts(path,note.id);
+    check(facts.versions >= 1 && !facts.created.empty() && facts.created <= facts.edited,"note facts");
+}
+
 int main() {
     const auto path = fs::temp_directory_path()/("paperly-library-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -222,8 +242,9 @@ int main() {
         navigation(path);
         paging(path/"pages");
         listing(path/"listing");
+        settingsAndInfo(path/"settings");
         fs::remove_all(path);
-        std::cout << "Library navigation, annotations, search and paging passed\n";
+        std::cout << "Library navigation, annotations, search, paging, notebook paper and note facts passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << " at " << path << '\n';
         return 1;

@@ -278,12 +278,13 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
         name.bind(1,change.name);
         name.next();
         if (change.name.empty() || name.units(0).size() > 256) throw StoreError(StoreProblem::invalid);
-        Statement write(db_,create ?
+        Statement write(db_,!create ? "UPDATE notebooks SET title=? WHERE id=? AND id<>1" : change.defaults ?
+            "INSERT INTO notebooks(title,sort_key,appearance) SELECT ?, (SELECT max(sort_key)+1024 FROM notebooks),?" :
             "INSERT INTO notebooks(title,sort_key,appearance) SELECT ?, (SELECT max(sort_key)+1024 FROM notebooks),"
-            "appearance FROM notebooks WHERE id=1" :
-            "UPDATE notebooks SET title=? WHERE id=? AND id<>1");
+            "appearance FROM notebooks WHERE id=1");
         write.bind(1,change.name);
         if (!create) write.bind(2,id);
+        else if (change.defaults) write.bind(2,encodeAppearance(change.defaults));
         write.next();
         if (!sqlite3_changes(db_)) throw StoreError(StoreProblem::conflict);
         if (create) id = sqlite3_last_insert_rowid(db_);
@@ -333,6 +334,22 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
     }
     transaction.commit();
     return id;
+}
+
+NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note) {
+    NoteFacts facts;
+    if (note <= 0) return facts;
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    Statement query(reader.get(),"SELECT min(created_utc),max(created_utc),count(*) FROM revisions WHERE note_id=?");
+    query.bind(1,note);
+    if (query.next()) {
+        facts.created = query.string(0);
+        facts.edited = query.string(1);
+        facts.versions = static_cast<int>(query.number(2));
+    }
+    return facts;
 }
 
 Page browse(const std::filesystem::path& directory, const LibraryQuery& query,

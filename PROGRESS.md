@@ -1,5 +1,48 @@
 # Paperly progress
 
+<a id="ui-u4"></a>
+## UI rebuild U4 / Sheets instead of dialogs, and Settings / 22 December 2026
+
+**Built on `ui/u4-sheets-settings`. In `chrome=new`, sheets and popovers replace the dialogs and message boxes, except Revision mode (U5) and Version preview (U6). `chrome=classic` stays the default, keeps its dialogs and passed every existing suite. The desktop checks are open.**
+
+- **New modules:**
+  - `Sheet`: the panel, scrim, focus trap and message loop, with confirm and prompt sheets. A sheet opened from another sheet blocks that one.
+  - `popovers`: Move to…, Custom font… and Note info.
+  - `export_sheet`: scope, chapter order, format cards, options and a live preview. `export.cpp` keeps the classic dialogs; both use the same job functions and helpers.
+  - `settings_view` and `preferences`: the Settings page, and one place for the `[Editor]` keys.
+- **Library:** F2 renames in the row. The sidebar has a new-notebook row, inline notebook names and a Settings row. A note can be dragged onto a notebook.
+- **Store:** `LibraryChange::defaults` gives a new notebook its paper, and `noteFacts` reads the dates and version count for Note info. The schema is unchanged.
+- **Quick Note:** its hotkey cancels an open sheet and closes Settings.
+
+### U4 exit gate
+
+- **Export.** `tests/export_ui.py` has a `sheet` journey beside the classic one. It checks exact TXT bytes, LF, the real Save As picker, a sharing violation followed by Try again, Cancel, reordering by keyboard, and that the saved EPUB and PDF equal the previewed render.
+- **Keyboard and focus.** [`tests/ui_sheets.py`](tests/ui_sheets.py) finishes the question, info, font, move, confirm, rename, new-notebook and Export sheets and changes Settings with posted keys. It checks that Tab stays inside Note info and that focus returns to the page. Settings are read back after a restart.
+- **Dark mode.** The `screens` run reads the panel and field pixels of seven sheets in both themes and finds no open dialog box ([screens](out/ui-u4-evidence/screens)). The Study panel's classic controls stay light until U5.
+- **`Paperly.rc`.** Not met; moved to U7, because classic still uses the dialogs.
+
+### Other checks
+
+- **Debug and Release ([Debug log](out/ui-u4-gcc-debug/evidence/results.log), [Release log](out/ui-u4-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u4` passed in both, with 12 CTest suites. The Quick Note check was added afterwards; the sheets journey was run again in both builds.
+- **Budgets in Release:** palette search p95 32.7 ms, note switch p95 43.1 ms, typing to paint p95 6.0 ms, 100 capture cycles at p95 paste 54.7 ms. Quick Note first paint had a median of 56.4 ms against 48.5 ms in classic, a gap like U3's.
+- **Against Phase 8 ([paired run](out/ui-u4-evidence/paired/comparison.json), classic chrome, 30 samples each):** no regression beyond noise. Start p95 was 75.3 ms against 83.6, hotkey 7.6 against 8.1, note switch 20.4 against 29.7 and broad search 20.7 against 20.4.
+- **Handles ([cycles](out/ui-u4-evidence/sheet-cycles/sheet-cycles.json)).** Six sheets and Settings were opened 20 times. GDI objects stayed at 149 and USER objects at 188 from round 5 to round 20; private commit went from 11.4 to 10.8 MiB. Switching a one-note preview to PDF took a median of 554 ms, including the 300 ms wait.
+
+### Bugs found by the new journeys
+
+- Enter on a choice pressed the choice instead of the default button.
+- Cancelling a copy part way left an export job that could not render.
+- A sheet over Export enabled the window underneath when it closed.
+- Settings kept its light brushes after a change to dark.
+
+### Not yet checked
+
+- Narrator speaking the sheets, Settings, inline names and the chapter list.
+- High contrast, and 150 % and 200 % scaling.
+- Dragging a note to a notebook and a chapter in Export with a real pointer. The journeys use the keyboard and command paths.
+- The fade under Full motion, and a large notebook's live preview.
+- Backup and Restore from Settings. They run the existing commands; only the Restore question is new.
+
 <a id="ui-u3"></a>
 ## UI rebuild U3 / Editor chrome and easier writing / 20 December 2026
 

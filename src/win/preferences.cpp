@@ -2,6 +2,7 @@
 #include "commands.h"
 
 #include <algorithm>
+#include <cwchar>
 #include <string>
 #include <string_view>
 
@@ -31,6 +32,9 @@ Preferences Preferences::load(const std::filesystem::path& ini) {
     const int paper = read(ini, L"newPaper", -1);
     p.newPaper = paper >= 0 && paper <= 2 ? paper : -1;
     p.shortcut = std::clamp(read(ini, L"shortcut", 0), 0, 2);
+    wchar_t journal[24]{};
+    GetPrivateProfileStringW(L"Editor", L"journal", L"0", journal, static_cast<DWORD>(std::size(journal)), ini.c_str());
+    p.journal = std::max<std::int64_t>(0, std::wcstoll(journal, nullptr, 10));
     return p;
 }
 
@@ -44,5 +48,6 @@ void Preferences::save(const std::filesystem::path& ini) const {
     write(ini, L"autoformat", autoformat);
     write(ini, L"newPaper", newPaper);
     write(ini, L"shortcut", shortcut);
+    WritePrivateProfileStringW(L"Editor", L"journal", std::to_wstring(journal).c_str(), ini.c_str());
 }
 }

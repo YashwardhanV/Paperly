@@ -56,6 +56,8 @@ public:
     bool sidebarHasFocus() const;
     void focusList();
     void focusSidebar();
+    // The next update scrolls to the selected row: pinning moves it to the other end of the list.
+    void followRow() { follow_ = true; }
     HWND handle() const { return window_; }
     HWND list() const { return notes_; }
     HWND sidebar() const { return sidebar_; }
@@ -88,7 +90,7 @@ public:
     HWND settingsButton() const { return settings_.handle(); }
 
 private:
-    enum class Place : unsigned char { inbox, recent, review, trash, header, book, draft };
+    enum class Place : unsigned char { inbox, today, recent, ribbons, review, trash, header, book, draft };
     enum class Editing : unsigned char { none, note, book, draft };
     struct Side {
         Place kind{};
@@ -106,6 +108,7 @@ private:
     void drawSide(Canvas& c, const Side& side, const RECT& area, bool selected, bool focused);
     void drawNote(Canvas& c, const Hit& hit, const RECT& area, bool selected, bool focused, bool hot);
     std::wstring sideText(const Side& side) const;
+    std::wstring sideName(const Side& side) const;
     std::wstring noteText(const Hit& hit) const;
     std::wstring placeName(NoteId id) const;
     int count(NoteId id) const;
@@ -143,7 +146,7 @@ private:
     NoteId shownBook_{-2};
     NoteId keepNote_{};
     int hot_{-1};
-    bool updating_{}, tracking_{}, refilled_{};
+    bool updating_{}, tracking_{}, refilled_{}, follow_{};
     // Inline edit.
     HWND edit_{}, editList_{};
     Editing editing_{};

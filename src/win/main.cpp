@@ -178,6 +178,7 @@ public:
         hideTyping_ = saved.hideToolbar;
         autoformat_ = saved.autoformat;
         newPaper_ = saved.newPaper;
+        journal_ = saved.journal;
         shortcut_ = saved.shortcut;
         if (!profile_.empty()) {
             Renderer renderer{};
@@ -257,7 +258,7 @@ public:
                 SendMessageW(GetFocus(), BM_CLICK, 0, 0);
                 continue;
             }
-            if (!accelerators || !TranslateAcceleratorW(window_, accelerators, &message)) {
+            if (!accelerators || altGrLetter(message) || !TranslateAcceleratorW(window_, accelerators, &message)) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
@@ -713,6 +714,7 @@ private:
         p.hideToolbar = hideTyping_;
         p.autoformat = autoformat_;
         p.newPaper = newPaper_;
+        p.journal = journal_;
         p.shortcut = shortcut_;
         return p;
     }
@@ -1540,8 +1542,11 @@ private:
         case rowCopyTitle:
         case rowCopyMarkdown:
         case rowCopyForAi:
+        case rowPin:
             rowCommand(id);
             return true;
+        case pinCommand: pinNote(); return true;
+        case todayCommand: openToday(); return true;
         case undoTrash: undoTrashCommand(); return true;
         case toolbarCommand:
             toolbarOn_ = !toolbarOn_;
@@ -1885,6 +1890,12 @@ private:
             change_ = {id == rowUp ? Mutation::up : Mutation::down, hit->notebook};
             aim(Action::organize, hit->note);
             return;
+        case rowPin:
+            if (trash) return;
+            change_ = {hit->pinned ? Mutation::unpin : Mutation::pin, hit->notebook};
+            library_.followRow();
+            aim(Action::organize, hit->note);
+            return;
         case rowCopyTitle:
             if (writeClipboard(window_, name)) status(L"Title copied");
             return;
@@ -1909,6 +1920,129 @@ private:
         }
         default: return;
         }
+    }
+
+    // Ctrl+Alt+P: the row the keyboard is on in the note list, or the open note.
+    void pinNote() {
+        if (quick_) return;
+        if (library_.listHasFocus() && panels_.selected()) return rowCommand(rowPin);
+        if (!organizeReady()) return;
+        if (!note_.id && manualTitle_.empty() && !meaningful(readEditor(editor_))) {
+            status(L"Write or name this note first.");
+            return;
+        }
+        bool pinned = false;
+        try {
+            pinned = notePinned(preferences_.parent_path(), note_.id);
+        } catch (...) {
+            status(L"The library is busy. Try again.");
+            return;
+        }
+        change_ = {pinned ? Mutation::unpin : Mutation::pin, note_.notebook};
+        request(Action::organize);
+    }
+
+    // ---- chrome=new U6: Today --------------------------------------------------------------------
+    static constexpr char journalName[] = "Journal";
+
+    void openToday() {
+        if (quick_) return;
+        closePages();
+        if (!organizeReady()) return;
+        library_.drawerOpen = false;
+        layout();
+        SetFocus(editor_);
+        request(Action::today);
+    }
+
+    // The open note is saved by now, so a note it just became is found too.
+    void startToday() {
+        const auto date = todayText();
+        const auto title = toUtf8(date);
+        TodayNote today;
+        try {
+            today = findToday(preferences_.parent_path(), journal_, journalName, title);
+        } catch (...) {
+            enableEditing(true);
+            status(L"Could not open today\u2019s note. Try again.");
+            return;
+        }
+        if (!today.notebook) {
+            journalWaiting_ = true;
+            Work work;
+            work.operation = Operation::organize;
+            change_ = {Mutation::create, 0, journalName, newBookLook()};
+            work.change = change_;
+            submit(std::move(work));
+            return;
+        }
+        keepJournal(today.notebook);
+        if (panels_.place() != today.notebook) panels_.selectBook(today.notebook);
+        if (today.note && today.note == note_.id) {
+            ready(false);
+            caretToEnd();
+        } else if (today.note) {
+            caretEnd_ = today.note;
+            Hit hit;
+            hit.note = today.note;
+            hit.notebook = today.notebook;
+            destination_ = hit;
+            load(today.note);
+        } else {
+            defaults_ = today.defaults;
+            replace(std::nullopt);
+            note_.notebook = today.notebook;
+            manualTitle_ = title;
+            refreshTitle();
+            ready(false);
+            motion_.capture(Effect::create, note_.id, surface_, document_);
+            motion_.present(note_.id);
+            changed();
+            flush();
+        }
+        trace_.mark("TodayOpened");
+    }
+
+    void caretToEnd() {
+        const auto end = GetWindowTextLengthW(editor_);
+        SendMessageW(editor_, EM_SETSEL, end, end);
+        SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
+    }
+
+    void keepJournal(NoteId book) {
+        if (journal_ == book) return;
+        journal_ = book;
+        savePreferences();
+    }
+
+    // The notebook Today uses now, as findToday chooses it; nothing until Journal exists.
+    const Notebook* journalBook() const {
+        if (const auto* chosen = panels_.book(journal_)) return chosen;
+        for (const auto& book : panels_.page.books)
+            if (book.id != 1 && _stricmp(book.title.c_str(), journalName) == 0) return &book;
+        return nullptr;
+    }
+
+    // Settings: a menu of the notebooks under the button.
+    void chooseJournal(HWND button) {
+        const auto menu = CreatePopupMenu();
+        const auto* current = journalBook();
+        std::vector<NoteId> ids;
+        const auto add = [&](NoteId id, const std::wstring& name, bool checked) {
+            ids.push_back(id);
+            std::wstring label;
+            for (const auto c : name) label.append(c == L'&' ? 2 : 1, c);
+            AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0u), ids.size(), label.c_str());
+        };
+        if (!current) add(0, L"Journal (created on first use)", true);
+        for (const auto& book : panels_.page.books)
+            add(book.id, book.id == 1 ? std::wstring(L"Inbox") : fromUtf8(book.title), &book == current);
+        RECT bounds{};
+        GetWindowRect(button, &bounds);
+        const auto chosen = static_cast<std::size_t>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, bounds.left, bounds.bottom,
+                                                                    0, window_, nullptr));
+        DestroyMenu(menu);
+        if (chosen && chosen <= ids.size()) keepJournal(ids[chosen - 1]);
     }
 
     bool organizeReady() {
@@ -1976,6 +2110,8 @@ private:
                 state.hotkey = hotkey_;
                 state.motion = static_cast<int>(motionMode_);
                 state.newPaper = newPaper_;
+                const auto* journal = journalBook();
+                state.journal = !journal ? L"Journal" : journal->id == 1 ? L"Inbox" : fromUtf8(journal->title);
                 state.library = preferences_.parent_path().wstring();
                 state.version = versionText();
                 return state;
@@ -1985,7 +2121,8 @@ private:
                 savePreferences();
             },
             [this] { ShellExecuteW(window_, L"explore", preferences_.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL); },
-            [this] { closeSettings(); }});
+            [this] { closeSettings(); },
+            [this](HWND button) { chooseJournal(button); }});
     }
 
     static std::wstring versionText() {
@@ -3754,7 +3891,8 @@ private:
             result.error = StoreProblem::conflict;
         if (result.error) {
             if (!quick_ && !loading_) panels_.refresh();
-            restoreSearch_ = false;
+            restoreSearch_ = journalWaiting_ = false;
+            caretEnd_ = 0;
             if (result.operation == Operation::saveView) {
                 // New content already includes a fresher view. Never block its autosave on an old position.
                 failedSave_.reset();
@@ -3787,16 +3925,24 @@ private:
         }
         switch (result.operation) {
         case Operation::organize: {
-            if (targeted) {
+            const auto done = result.change.kind;
+            if (std::exchange(journalWaiting_, false) && done == Mutation::create) {
+                keepJournal(result.change.notebook);
+                startToday();
+                return;
+            }
+            // Ids can come back for a new notebook, so a removed one is forgotten.
+            if ((done == Mutation::remove || done == Mutation::discard) && change_.notebook == journal_) keepJournal(0);
+            if (targeted || done == Mutation::pin || done == Mutation::unpin) {
                 // A row action on a note other than the open one: the editor keeps its note.
                 enableEditing(true);
                 panels_.refresh();
-                const auto changed = result.change.kind;
-                status(changed == Mutation::renameNote ? L"Note renamed" : changed == Mutation::move ? L"Note moved" :
+                status(done == Mutation::renameNote ? L"Note renamed" : done == Mutation::move ? L"Note moved" :
+                       done == Mutation::pin ? L"Note pinned" : done == Mutation::unpin ? L"Note unpinned" :
                        L"Library updated");
                 break;
             }
-            const auto kind = result.change.kind;
+            const auto kind = done;
             const auto book = result.change.notebook;
             const bool removed = kind == Mutation::remove || kind == Mutation::discard;
             if (removed && note_.notebook == change_.notebook && kind == Mutation::discard && note_.id) {
@@ -3841,6 +3987,7 @@ private:
             ready(false);
             if (destination_) locateHit();
             locateQuestion();
+            if (std::exchange(caretEnd_, 0) == note_.id && note_.id) caretToEnd();
             motion_.present(note_.id);
             if (!navigationInput_.empty()) {
                 auto input = std::exchange(navigationInput_, {});
@@ -3934,7 +4081,9 @@ private:
             failedSave_.reset();
             previousNote_.reset();
             panels_.query.notebook = 0;
+            panels_.query.ribbons = false;
             panels_.query.after = {};
+            keepJournal(0);  // Another library's ids mean other notebooks.
             checkpointEdit_ = {};
             replace(std::nullopt);
             load(0);
@@ -4124,6 +4273,10 @@ private:
         }
         if (action == Action::openNote) {
             load(loadId_);
+            return;
+        }
+        if (action == Action::today) {
+            startToday();
             return;
         }
         Work work;
@@ -5305,6 +5458,18 @@ private:
         status(!copied ? L"Clipboard is busy. Try copying again." : forAi ? L"Copied for AI" : L"Copied as Markdown");
     }
 
+    // Ctrl+Alt+P is also AltGr+P. Where that types a letter, such as US International, the right
+    // Alt key keeps typing it.
+    static bool altGrLetter(const MSG& message) {
+        if (message.message != WM_KEYDOWN || message.wParam != 'P' || GetKeyState(VK_RMENU) >= 0 ||
+            GetKeyState(VK_CONTROL) >= 0) return false;
+        BYTE keys[256]{};
+        keys[VK_CONTROL] = keys[VK_MENU] = 0x80;
+        wchar_t text[8]{};
+        // Flag 4 leaves the keyboard's dead-key state alone.
+        return ToUnicodeEx('P', MapVirtualKeyW('P', MAPVK_VK_TO_VSC), keys, text, 8, 4, GetKeyboardLayout(0)) != 0;
+    }
+
     static std::wstring todayText() {
         wchar_t text[64]{};
         GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, L"ddd d MMM yyyy", text, 64, nullptr);
@@ -5433,6 +5598,10 @@ private:
     std::function<void()> checkpointEdit_;
     TextRange checkpointRange_{};
     int newPaper_{-1}, shortcut_{};
+    // U6 Today: its notebook (0: one named Journal), whether that notebook is being created, and
+    // the note to open with the caret at the end.
+    NoteId journal_{}, caretEnd_{};
+    bool journalWaiting_{};
     UINT hotkey_{hotkeyOff};
     SettingsView settings_;
     bool settingsOpen_{};

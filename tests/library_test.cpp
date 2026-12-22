@@ -2,6 +2,7 @@
 #include "editor_document.h"
 #include "sqlite.h"
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <set>
@@ -304,6 +305,109 @@ void noteLinks(const fs::path& path) {
     check(ask(a.id).hits.empty() && ask(a.id).targets.size() == 1,"self link");
 }
 
+// Pin, Today and the Ribbons place (U6).
+void pinsAndToday(const fs::path& path) {
+    Store store(path);
+    const auto book = store.organize(0,{Mutation::create,0,"Java"});
+    std::vector<NoteId> ids;
+    for (int i = 0; i < 8; ++i) {
+        const auto name = "Note " + std::to_string(i);
+        const auto saved = store.save(Note{0,0,"p" + std::to_string(i),name + "\n",name},"p" + std::to_string(i));
+        store.organize(saved.id,{Mutation::move,book});
+        ids.push_back(saved.id);
+    }
+    const auto order = [&](unsigned limit, NoteId place) {
+        // Read page by page, so the cursor crosses from the pinned group to the rest.
+        std::string result;
+        LibraryQuery q;
+        q.notebook = place;
+        q.limit = limit;
+        for (;;) {
+            const auto page = browse(path,q);
+            check(page.hits.size() <= limit,"page size");
+            for (const auto& h : page.hits) result += h.title.back() + std::string(h.pinned ? "*" : "");
+            if (!page.more) return result;
+            check(!page.hits.empty(),"a page with more has rows");
+            q.after = page.hits.back().cursor;
+        }
+    };
+    check(order(50,book) == "01234567","no pins");
+    const auto revision = store.load(ids[5]).value().revision;
+    check(store.organize(ids[5],{Mutation::pin,book}) == book,"pin answers the notebook");
+    store.organize(ids[2],{Mutation::pin,book});
+    store.organize(ids[2],{Mutation::pin,book});
+    check(store.load(ids[5]).value().revision == revision && notePinned(path,ids[5]) && !notePinned(path,ids[0]) &&
+          !notePinned(path,0),"pinning keeps the revision");
+    for (const unsigned limit : {1u,2u,3u,7u,8u,50u}) check(order(limit,book) == "2*5*013467","pinned first on every page size");
+    check(order(50,0).find('*') == std::string::npos && order(50,0).size() == 8,"Recent keeps its order");
+    // Each group is reordered by itself.
+    store.organize(ids[5],{Mutation::up,book});
+    store.organize(ids[0],{Mutation::up,book});
+    check(order(3,book) == "5*2*013467","up stops at the top of each group");
+    store.organize(ids[2],{Mutation::down,book});
+    store.organize(ids[3],{Mutation::up,book});
+    check(order(3,book) == "5*2*031467","down stops at the end of the pinned group");
+    // Saving, a new title, Trash and a move keep a pin.
+    auto note = store.load(ids[2]).value();
+    note.body = "Note 2\nmore\n";
+    note.blocks.clear(); note.styles.clear();
+    store.save(note,"p2-again");
+    store.organize(ids[2],{Mutation::renameNote,0,"Named 2"});
+    check(notePinned(path,ids[2]),"a save and a rename keep the pin");
+    store.trash(ids[2],true);
+    check(order(3,book) == "5*031467","a pinned note leaves for Trash");
+    bool refused = false;
+    try { store.organize(ids[2],{Mutation::unpin,book}); } catch (const StoreError&) { refused = true; }
+    check(refused,"a note in Trash is not pinned or unpinned");
+    store.trash(ids[2],false);
+    check(notePinned(path,ids[2]),"restored with its pin");
+    store.organize(ids[2],{Mutation::unpin,book});
+    store.organize(ids[5],{Mutation::unpin,book});
+    check(order(3,book).find('*') == std::string::npos,"unpinned");
+    LibraryQuery detailed;
+    detailed.details = detailed.counts = true;
+    store.organize(ids[4],{Mutation::pin,book});
+    auto page = browse(path,detailed);
+    check(std::ranges::count_if(page.hits,[](const Hit& h) { return h.pinned; }) == 1 && page.marked == 0,
+          "Recent rows know their pin");
+    // Ribbons: only live notes with a ribbon, newest first; questions do not count.
+    const auto annotate = [&](NoteId id, bool question, const char* batch) {
+        auto value = store.load(id).value();
+        Annotation mark;
+        mark.at = 0;
+        mark.question = question;
+        mark.label = "Mark";
+        value.annotations = {mark};
+        store.save(value,batch);
+    };
+    annotate(ids[1],false,"m1");
+    annotate(ids[3],true,"m3");
+    annotate(ids[6],false,"m6");
+    LibraryQuery ribbons;
+    ribbons.ribbons = ribbons.counts = true;
+    page = browse(path,ribbons);
+    check(page.hits.size() == 2 && page.hits[0].note == ids[6] && page.hits[1].note == ids[1] && page.marked == 2 &&
+          page.total == 8,"notes with ribbons");
+    store.trash(ids[6],true);
+    page = browse(path,ribbons);
+    check(page.hits.size() == 1 && page.marked == 1,"a ribbon in Trash is not listed");
+    // Today: the named notebook, a chosen one, and the note with the title.
+    check(!findToday(path,0,"Journal","Sat 19 Dec 2026").notebook,"no Journal yet");
+    const auto journal = store.organize(0,{Mutation::create,0,"journal"});
+    auto today = findToday(path,0,"Journal","Sat 19 Dec 2026");
+    check(today.notebook == journal && !today.note,"found by name, without a note");
+    Note dated{0,0,"d","\n",""};
+    dated.manualTitle = "Sat 19 Dec 2026";
+    dated = store.save(dated,"d1");
+    check(!findToday(path,0,"Journal",dated.manualTitle).note,"a note elsewhere is not today's");
+    store.organize(dated.id,{Mutation::move,journal});
+    check(findToday(path,0,"Journal",dated.manualTitle).note == dated.id,"today's note");
+    check(findToday(path,book,"Journal",dated.manualTitle).notebook == book && findToday(path,1,"x","y").notebook == 1 &&
+          findToday(path,9999,"Journal",dated.manualTitle).note == dated.id,"a chosen notebook, or the named one when it is gone");
+    store.trash(dated.id,true);
+    check(!findToday(path,0,"Journal",dated.manualTitle).note,"a note in Trash is not opened");
+}
+
 int main() {
     const auto path = fs::temp_directory_path()/("paperly-library-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -313,6 +417,7 @@ int main() {
         listing(path/"listing");
         settingsAndInfo(path/"settings");
         noteLinks(path/"links");
+        pinsAndToday(path/"pins");
         fs::remove_all(path);
         std::cout << "Library navigation, annotations, search, paging, notebook paper and note facts passed\n";
     } catch (const std::exception& e) {

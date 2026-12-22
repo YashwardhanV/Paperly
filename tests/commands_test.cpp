@@ -283,9 +283,15 @@ void checkPalette() {
     require(std::ranges::none_of(matchCommands(L"", quick), [](const CommandInfo* c) { return (c->flags & normalOnly) != 0; }),
             "Quick Note hides library commands");
     // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P, Ctrl+. (U3), Ctrl+, for Settings (U4) and
-    // Ctrl+Alt+Shift+V to paste plain text and Ctrl+Shift+Enter to tick a task (U6), with no chord used twice.
+    // Ctrl+Alt+Shift+V to paste plain text, Ctrl+Shift+Enter to tick a task, Ctrl+Alt+P to pin and Ctrl+D
+    // for Today (U6), with no chord used twice.
     const auto modern = acceleratorKeys(true);
-    require(modern.size() == acceleratorKeys().size() + 6, "modern adds six keys");
+    require(modern.size() == acceleratorKeys().size() + 8, "modern adds eight keys");
+    require(shortcutText(lookupCommand(pinCommand)->keys[0]) == L"Ctrl+Alt+P", "Pin shortcut");
+    require(shortcutText(lookupCommand(todayCommand)->keys[0]) == L"Ctrl+D", "Today shortcut");
+    require(shortcutText(lookupCommand(commandPalette)->keys[0]) == L"Ctrl+Shift+P", "Ctrl+Shift+P still shows the commands");
+    require(matchCommands(L"unpin", normal).front()->id == pinCommand && matchCommands(L"journal", normal).front()->id == todayCommand,
+            "Pin and Today are found");
     require(shortcutText(lookupCommand(toggleTaskCommand)->keys[0]) == L"Ctrl+Shift+Enter", "Mark done shortcut");
     require(shortcutText(lookupCommand(pastePlain)->keys[0]) == L"Ctrl+Alt+Shift+V", "Paste plain text shortcut");
     require(std::ranges::any_of(modern, [](const ACCEL& a) { return a.key == VK_OEM_COMMA && a.cmd == settingsCommand; }),
@@ -299,7 +305,7 @@ void checkPalette() {
     if (table) DestroyAcceleratorTable(table);
     require(!commandAvailable(*lookupCommand(copyCodeCommand), {false, false, false, false, true}),
             "Copy code block needs the caret in code");
-    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P, Ctrl+., Ctrl+,, Ctrl+Alt+Shift+V and Ctrl+Shift+Enter\n", listed);
+    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P, Ctrl+., Ctrl+,, Ctrl+Alt+Shift+V, Ctrl+Shift+Enter, Ctrl+Alt+P and Ctrl+D\n", listed);
 }
 
 int main() {

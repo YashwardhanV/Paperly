@@ -19,6 +19,7 @@ constexpr int settingsRow = 44;
 constexpr UINT commitMessage = WM_APP + 1;
 
 constexpr NoteId reviewPlace = -2;  // Not a notebook: the row opens the Review page.
+constexpr NoteId todayPlace = -4;   // Not a notebook either: the row opens today's note.
 std::wstring wide(const std::u16string& value) { return {value.begin(), value.end()}; }
 
 std::wstring plural(int count, const wchar_t* one, const wchar_t* many) {
@@ -187,7 +188,7 @@ void LibraryView::paint(HDC dc) {
             c.fillRound({sideWidth_ - 1, 0, sideWidth_, client.bottom}, 0.f, t[Token::rule]);
             c.fillRound({client.right - 1, 0, client.right, client.bottom}, 0.f, t[Token::rule]);
         }
-        const auto book = model_->query.notebook;
+        const auto book = model_->place();
         const int x = sideWidth_ + d(16);
         const int right = sideWidth_ + listWidth_ - d(48);
         c.text(placeName(book), {x, d(10), right, d(36)}, fonts_->heading, t[Token::ink], DT_SINGLELINE | DT_VCENTER);
@@ -200,6 +201,7 @@ void LibraryView::paint(HDC dc) {
 
 std::wstring LibraryView::placeName(NoteId id) const {
     if (id == 0) return L"Recent";
+    if (id == ribbonsPlace) return L"Ribbons";
     if (id < 0) return L"Trash";
     if (const auto* book = model_->book(id)) return id == 1 ? std::wstring(L"Inbox") : fromUtf8(book->title);
     return id == 1 ? L"Inbox" : L"Notebook";
@@ -208,6 +210,7 @@ std::wstring LibraryView::placeName(NoteId id) const {
 int LibraryView::count(NoteId id) const {
     const auto& page = model_->page;
     if (id == 0) return page.total;
+    if (id == ribbonsPlace) return page.marked;
     if (id < 0) return page.trashed;
     for (const auto& [book, notes] : page.counts) if (book == id) return notes;
     return 0;
@@ -225,7 +228,9 @@ COLORREF LibraryView::cover(NoteId id) const {
 void LibraryView::rebuildSidebar() {
     sides_.clear();
     sides_.push_back({Place::inbox, 1});
+    sides_.push_back({Place::today, todayPlace});
     sides_.push_back({Place::recent, 0});
+    sides_.push_back({Place::ribbons, ribbonsPlace});
     sides_.push_back({Place::review, reviewPlace});
     sides_.push_back({Place::trash, -1});
     sides_.push_back({Place::header, 0});
@@ -236,12 +241,14 @@ void LibraryView::rebuildSidebar() {
     int selected = -1;
     for (int i = 0; i < static_cast<int>(sides_.size()); ++i) {
         if (aside_ == reviewCommand ? sides_[i].kind == Place::review :
-            sides_[i].kind != Place::header && sides_[i].id == model_->query.notebook) selected = i;
+            sides_[i].kind != Place::header && sides_[i].id == model_->place()) selected = i;
     }
     const int focused = ListView_GetNextItem(sidebar_, -1, LVNI_FOCUSED);
     ListView_SetItemState(sidebar_, -1, 0, LVIS_SELECTED);
     if (selected >= 0) {
-        const bool keepFocus = focused >= 0 && focused < static_cast<int>(sides_.size()) && sides_[focused].kind == Place::header;
+        // These rows run a command and are never the chosen place, so the arrows' focus stays on them.
+        const bool keepFocus = focused >= 0 && focused < static_cast<int>(sides_.size()) &&
+                               (sides_[focused].kind == Place::header || sides_[focused].kind == Place::today);
         ListView_SetItemState(sidebar_, selected, LVIS_SELECTED | (keepFocus ? 0 : LVIS_FOCUSED),
                               LVIS_SELECTED | (keepFocus ? 0 : LVIS_FOCUSED));
     }
@@ -269,7 +276,8 @@ void LibraryView::update() {
     }
     ListView_SetItemState(notes_, -1, 0, LVIS_SELECTED | LVIS_FOCUSED);
     if (selected >= 0) ListView_SetItemState(notes_, selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-    const auto book = model_->query.notebook;
+    if (model_->valid() && std::exchange(follow_, false) && selected >= 0) ListView_EnsureVisible(notes_, selected, FALSE);
+    const auto book = model_->place();
     if (book != shownBook_ && model_->valid()) {
         shownBook_ = book;
         const auto memory = scroll_.find(book);
@@ -324,8 +332,9 @@ void LibraryView::chooseSide(int index) {
         if (host_.review) host_.review(false);
         return;
     }
-    if (side.kind == Place::header) return;
-    const bool moved = side.id != model_->query.notebook;
+    // Passing Today with the arrows opens nothing: Enter or a click does.
+    if (side.kind == Place::header || side.kind == Place::today) return;
+    const bool moved = side.id != model_->place();
     if (moved) {
         rememberScroll();
         keepNote_ = 0;
@@ -392,6 +401,7 @@ bool LibraryView::keyboard(const MSG& message) {
         switch (message.wParam) {
         case VK_RETURN:
             if (side && side->kind == Place::header) return send(createBook);
+            if (side && side->kind == Place::today) return send(todayCommand);
             if (side && side->kind == Place::review) {
                 host_.review(true);
                 return true;
@@ -415,8 +425,18 @@ bool LibraryView::keyboard(const MSG& message) {
     return false;
 }
 
+std::wstring LibraryView::sideName(const Side& side) const {
+    switch (side.kind) {
+    case Place::header: return {};
+    case Place::today: return L"Today";
+    case Place::review: return L"Review";
+    default: return placeName(side.id);
+    }
+}
+
 std::wstring LibraryView::sideText(const Side& side) const {
     switch (side.kind) {
+    case Place::today: return L"Today, opens or starts today's note";
     case Place::header: return L"New notebook";
     case Place::draft: return L"New notebook name";
     case Place::review: return L"Review, " + plural(model_->page.due, L"question", L"questions") + L" due";
@@ -428,6 +448,7 @@ std::wstring LibraryView::sideText(const Side& side) const {
 std::wstring LibraryView::noteText(const Hit& hit) const {
     std::wstring text = hit.title.empty() ? L"Untitled" : fromUtf8(hit.title);
     text += L", " + (hit.notebook == 1 ? std::wstring(L"Inbox") : fromUtf8(hit.book));
+    if (hit.pinned) text += L", pinned";
     const auto date = friendlyDate(hit.edited);
     if (!date.empty()) text += L", " + date;
     if (hit.ribbons) text += L", " + plural(hit.ribbons, L"ribbon", L"ribbons");
@@ -453,6 +474,7 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
         return;
     }
     const RECT row{d(8), d(2), w - d(8), h - d(2)};
+    if (side.kind == Place::today) selected = false;  // Its focus ring shows where the arrows are.
     if (selected) c.fillRound(row, static_cast<float>(d(6)), t.selected);
     const auto ink = selected ? t.selectedInk : t[Token::ink];
     const auto secondary = selected && t.contrast() ? t.selectedInk : t[Token::inkSecondary];
@@ -461,6 +483,8 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
     switch (side.kind) {
     case Place::draft: c.icon(Icon::notebook, iconX, iconY, d(16), secondary); break;
     case Place::inbox: c.icon(Icon::inbox, iconX, iconY, d(16), secondary); break;
+    case Place::today: c.icon(Icon::calendar, iconX, iconY, d(16), secondary); break;
+    case Place::ribbons: c.icon(Icon::ribbon, iconX, iconY, d(16), secondary); break;
     case Place::recent: c.icon(Icon::clock, iconX, iconY, d(16), secondary); break;
     case Place::review: c.icon(Icon::question, iconX, iconY, d(16), secondary); break;
     case Place::trash: c.icon(Icon::trash, iconX, iconY, d(16), secondary); break;
@@ -484,6 +508,8 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
                        selected && t.contrast() ? t.selected : t[Token::onAccent], DT_SINGLELINE | DT_VCENTER | DT_CENTER);
             }
         }
+    } else if (side.kind == Place::today) {
+        if (!rail) c.text(sideName(side), {d(44), 0, w - d(18), h}, f.body, ink, DT_SINGLELINE | DT_VCENTER);
     } else if (!rail && side.kind != Place::draft) {
         const auto number = std::to_wstring(count(side.id));
         c.text(number, {w - d(64), 0, w - d(18), h}, f.meta, secondary, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
@@ -517,6 +543,11 @@ void LibraryView::drawNote(Canvas& c, const Hit& hit, const RECT& area, bool sel
     if (!date.empty()) meta += (meta.empty() ? L"" : L" \u00B7 ") + date;
     const RECT line{left, h - d(26), right, h - d(10)};
     int x = left;
+    if (hit.pinned) {
+        meta = meta.empty() ? std::wstring(L"Pinned") : L"Pinned \u00B7 " + meta;
+        c.icon(Icon::pin, x, line.top + d(2), d(12), secondary);
+        x += d(16);
+    }
     if (!meta.empty()) {
         c.text(meta, {x, line.top, right, line.bottom}, f.meta, secondary, DT_SINGLELINE | DT_VCENTER);
         HDC measure = GetDC(nullptr);
@@ -619,15 +650,15 @@ void LibraryView::sideMenu(POINT at) {
 }
 
 void LibraryView::bookMenu() {
-    const auto book = model_->query.notebook;
-    const Side side{book > 1 ? Place::book : book == 1 ? Place::inbox : book == 0 ? Place::recent : Place::trash, book};
+    const auto book = model_->place();
+    const Side side{book == ribbonsPlace ? Place::ribbons : book > 1 ? Place::book : book == 1 ? Place::inbox : book == 0 ? Place::recent : Place::trash, book};
     RECT bounds{};
     GetWindowRect(more_.handle(), &bounds);
     menuFor(side, {bounds.left, bounds.bottom});
 }
 
 void LibraryView::menuFor(const Side& side, POINT at) {
-    if (side.kind == Place::review) return;
+    if (side.kind == Place::review || side.kind == Place::today) return;
     const auto menu = CreatePopupMenu();
     if (side.kind == Place::book) {
         AppendMenuW(menu, MF_STRING, renameBook, L"&Rename notebook\tF2");
@@ -660,6 +691,8 @@ void LibraryView::noteMenu(POINT at) {
         AppendMenuW(menu, MF_STRING, openHit, L"&Open\tEnter");
         AppendMenuW(menu, MF_STRING, rowRename, L"Re&name…\tF2");
         AppendMenuW(menu, MF_STRING, rowMove, L"&Move to…");
+        const auto hit = model_->selected();
+        AppendMenuW(menu, MF_STRING, rowPin, hit && hit->pinned ? L"Un&pin\tCtrl+Alt+P" : L"&Pin to top\tCtrl+Alt+P");
         AppendMenuW(menu, MF_STRING, rowCopyTitle, L"&Copy title");
         AppendMenuW(menu, MF_STRING, rowCopyMarkdown, L"Copy as Mar&kdown");
         AppendMenuW(menu, MF_STRING, rowCopyForAi, L"Copy for &AI");
@@ -758,8 +791,7 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             const int total = side ? static_cast<int>(sides_.size()) : static_cast<int>(model_->page.hits.size());
             for (int step = 0; step < total; ++step) {
                 const int i = (find.iStart + step) % total;
-                std::wstring title = side ? (sides_[static_cast<std::size_t>(i)].kind == Place::header ? std::wstring{}
-                                                 : placeName(sides_[static_cast<std::size_t>(i)].id))
+                std::wstring title = side ? sideName(sides_[static_cast<std::size_t>(i)])
                                           : fromUtf8(model_->page.hits[static_cast<std::size_t>(i)].title);
                 CharLowerBuffW(title.data(), static_cast<DWORD>(title.size()));
                 if (title.starts_with(needle)) return i;
@@ -795,6 +827,7 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             if (side) {
                 const auto kind = sides_[static_cast<std::size_t>(item.iItem)].kind;
                 if (kind == Place::header) host_.command(createBook);
+                else if (kind == Place::today) host_.command(todayCommand);
                 else if (kind == Place::review) host_.review(true);
             } else {
                 model_->choose(item.iItem);
@@ -829,7 +862,8 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             if (side || !model_->valid()) return FALSE;
             auto& markup = *reinterpret_cast<NMLVEMPTYMARKUP*>(lParam);
             markup.dwFlags = EMF_CENTERED;
-            const wchar_t* text = model_->query.notebook < 0 ? L"Trash is empty" : L"No notes here yet. Choose New note.";
+            const wchar_t* text = model_->query.notebook < 0 ? L"Trash is empty" :
+                model_->query.ribbons ? L"No ribbons yet. Ctrl+Shift+B adds one to a page." : L"No notes here yet. Choose New note.";
             wcsncpy_s(markup.szMarkup, text, _TRUNCATE);
             return TRUE;
         }

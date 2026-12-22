@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <filesystem>
 
 namespace paperly {
@@ -17,6 +18,8 @@ struct Preferences {
     bool toolbar{true}, hideToolbar{true}, autoformat{true};
     int newPaper{-1};      // New notebooks: -1 copies Inbox; 0 Notebook, 1 Clean, 2 Study
     int shortcut{};        // Quick Note from anywhere: 0 Ctrl+Alt+N, 1 Ctrl+Alt+Shift+N, 2 off
+
+    std::int64_t journal{};  // Today's notebook id; 0 finds or creates one named Journal
 
     static Preferences load(const std::filesystem::path& ini);
     // Writes every value. The chrome=new keys are written only when modern.

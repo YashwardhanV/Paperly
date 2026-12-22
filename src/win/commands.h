@@ -42,6 +42,7 @@ constexpr UINT settingsCommand = 315, noteInfoCommand = 316, exportShowCommand =
 // chrome=new U6.
 constexpr UINT pastePlain = 319, copyForAi = 320, toggleTaskCommand = 321;
 constexpr UINT linkCommand = 322, unlinkCommand = 323, openLinkCommand = 324;
+constexpr UINT pinCommand = 325, todayCommand = 326;
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {
@@ -56,7 +57,7 @@ enum PanelCommand : UINT {
 enum RowCommand : UINT {
     rowOpen = 440, rowRename, rowMove, rowTrash, rowRestore, rowPurge, rowUp, rowDown, rowNewNote,
     rowNewBook, rowBookMenu, rowCopyTitle, undoTrash, listDrawer,
-    rowCopyMarkdown, rowCopyForAi
+    rowCopyMarkdown, rowCopyForAi, rowPin
 };
 
 enum class Menu : unsigned char { none, bar, file, hotkey, edit, library, organize, study, view, motion, format, ink };

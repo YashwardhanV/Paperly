@@ -5,7 +5,7 @@
 
 namespace paperly {
 enum class Action { none, organize, newNote, reinstate, quick, finish, close, inbox, openNote, checkpoint, history, trash,
-                    trashList, emptyTrash, backup, restoreLibrary, exportText, defaults, retryOperation, purge };
+                    trashList, emptyTrash, backup, restoreLibrary, exportText, defaults, retryOperation, purge, today };
 
 enum class SavePlan { wait, proceed, position, content };
 

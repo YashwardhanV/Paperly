@@ -144,6 +144,9 @@ void SettingsView::build() {
         text(toggle.note, Kind::note, 1);
         control(button(toggle.id, ButtonLook::toggle, toggle.title).handle(), 1);
     }
+    text(L"Notebook for Today", Kind::label, 1);
+    text(L"Ctrl+D opens today\u2019s note there, or starts one.", Kind::note, 1);
+    control(button(settingsJournal, ButtonLook::secondary, L"Notebook for Today", L"Journal").handle(), 1);
     // Quick Note.
     text(L"Quick Note", Kind::heading, 2);
     text(L"Shortcut from anywhere", Kind::label, 2);
@@ -350,6 +353,19 @@ void SettingsView::arrange() {
         dividers_.push_back(y);
         y += d(1);
     }
+    {
+        auto& title = next();
+        auto& description = next();
+        auto& choice = next();
+        const int choiceWidth = std::min(d(200), width / 2);
+        const int words = width - choiceWidth - d(16);
+        put(title.window, 0, y + d(8), words, d(20));
+        const int h = height(description.window, fonts_->meta, words);
+        put(description.window, 0, y + d(30), words, h + d(2));
+        const int rowHeight = std::max(d(56), d(36) + h);
+        put(choice.window, width - choiceWidth, y + (rowHeight - d(34)) / 2, choiceWidth, d(34));
+        y += rowHeight;
+    }
     // Quick Note.
     heading(2);
     segmentRow(3, std::min<int>(width - d(140), d(400)), true);
@@ -445,6 +461,10 @@ void SettingsView::refresh() {
         else if (id == settingsHideToolbar) b->on(state_.hideToolbar);
         else if (id == settingsToolbar) b->on(state_.toolbar);
         else if (id == settingsWrap) b->on(state_.wrap);
+        else if (id == settingsJournal) {
+            b->label(state_.journal);
+            nameControl(b->handle(), (L"Notebook for Today: " + state_.journal).c_str());
+        }
     }
     for (int i = 0; i < 3; ++i) {
         setState(papers_[static_cast<std::size_t>(i)], STATE_SYSTEM_FOCUSABLE | (state_.newPaper == i ? STATE_SYSTEM_CHECKED : 0));
@@ -487,6 +507,10 @@ void SettingsView::command(int id) {
     case settingsWrap: run = wordWrap; break;
     case settingsBackup: run = backupCommand; break;
     case settingsRestore: run = restoreLibraryCommand; break;
+    case settingsJournal:
+        if (host_.chooseJournal) host_.chooseJournal(GetDlgItem(page_, settingsJournal));
+        refresh();
+        return;
     case settingsOpenFolder:
         if (host_.openFolder) host_.openFolder();
         return;

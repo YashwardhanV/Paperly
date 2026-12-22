@@ -257,7 +257,8 @@ def sheet_journey(h):
     held = dest.open("rb")
     pick(v, dest)
     confirm = panel("Replace file")
-    assert not user.IsWindowEnabled(W.HWND(v)), "the Export sheet waits for the question"
+    # The question is shown an instant before it blocks the sheet, both before the app takes more input.
+    until(lambda: not user.IsWindowEnabled(W.HWND(v)), "the Export sheet waits for the question", 5)
     checked(post(confirm, WM_COMMAND, 6, 0))
     locked = panel("Export still available")
     assert not user.IsWindowEnabled(W.HWND(f)), "the window stays blocked under both sheets"

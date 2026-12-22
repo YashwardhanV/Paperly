@@ -24,8 +24,8 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
 - [ ] **U2 Sidebar and note list**, in the same tree as U1.
   - Built: the sidebar, the rich note list, scrolling instead of paging, row actions, Trash, and the responsive widths. Evidence is in [progress](PROGRESS.md#ui-u2).
   - The switch, scroll-memory and Narrator-row gates pass in Release.
-  - Keyboard actions pass except Pin, which moves to U6. Copy as Markdown arrived in U3 (selection or whole note); the row menu entry waits for U6.
-  - Tick U2 after Pin and a high-contrast check of focus rectangles.
+  - Keyboard actions pass; Pin arrived in U6. Copy as Markdown arrived in U3 (selection or whole note); the row menu entry waits for U6.
+  - Tick U2 after a high-contrast check of focus rectangles.
   - Settings and dragging a note to a notebook arrived in U4. Deferred to U5–U6: the Today, Ribbons and Review rows, and drag to reorder.
 - [x] **U3 Editor chrome and easier writing**, committed with U1 and U2 on `ui/u1-titlebar-palette`. Done 20 December 2026.
   - Built: the format toolbar, paper styles, format as you type, the slash menu, the selection bubble, code block chips, margin chips, quiet saving and hiding the toolbar while typing. Evidence is in [progress](PROGRESS.md#ui-u3).
@@ -40,14 +40,14 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
 - [ ] **U5 Study and spaced review** on `ui/u5-study-review`.
   - Built: schema v6 with its verified `.v5-backup`, the Study panel, revision on the page, scheduling, and Review with its sidebar row. Evidence is in [progress](PROGRESS.md#ui-u5).
   - The four exit gates pass, checked by `migration_test`, `schedule_test` and `tests/ui_study.py`.
-  - Classic keeps its Revision mode dialog until U7. The Ribbons and Today rows wait for U6.
+  - Classic keeps its Revision mode dialog until U7. The Ribbons and Today rows arrived in U6.
   - Tick U5 after the desktop checks. The main one is Narrator during revision: focus stays out of the page, but scan mode may still read covered text from Rich Edit. Also Narrator in the Study panel and Review, high contrast, and 150 % and 200 % scaling.
 - [ ] **U6 New features.** Nine features, each on its own branch.
   - [ ] Smart paste, on `ui/u6-smart-paste`. Built; evidence is in [progress](PROGRESS.md#ui-u6). Tick it after the desktop checks: paste a real answer copied from Claude and from ChatGPT, look at the toast in light, dark and high contrast, and hear Narrator read it.
   - [ ] Copy for AI, and Copy as Markdown in the note row menu, on `ui/u6-copy-for-ai`. Built. Tick it after the desktop checks: paste a copied note into Claude and ChatGPT, open the row menu by hand, and look at the bubble in dark.
   - [ ] Checklists, with `[ ] ` and the slash menu, on `ui/u6-checklists`. Built. Tick it after the desktop checks: Narrator on an item and its box, high contrast, and an exported EPUB in a reader.
   - [ ] Note links and backlinks, with Link in the bubble and Link to note in the slash menu, on `ui/u6-note-links`. Built. Tick it after the desktop checks: Narrator on the `[[` list, on a link and on “Linked from”, high contrast, and links in an exported EPUB in a reader.
-  - [ ] Pin and Today, with their sidebar rows and Ribbons.
+  - [ ] Pin and Today, with their sidebar rows and Ribbons, on `ui/u6-pin-today`. Built. Tick it after the desktop checks: Narrator on a pinned row and the Today row, high contrast, the row menu and the notebook menu in Settings by hand, and AltGr+P on a keyboard where it types a letter.
   - [ ] Sort Inbox.
   - [ ] Ctrl+Tab and back/forward.
   - [ ] Version history with differences.

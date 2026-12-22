@@ -363,7 +363,7 @@ void Panels::reserveFor(std::size_t incoming) {
     if (need <= page.hits.capacity()) return;
     std::size_t known = 0;
     if (query.notebook < 0) known = static_cast<std::size_t>(page.trashed);
-    else if (query.notebook == 0) known = static_cast<std::size_t>(page.total);
+    else if (query.notebook == 0) known = static_cast<std::size_t>(query.ribbons ? page.marked : page.total);
     else for (const auto& [book, notes] : page.counts) if (book == query.notebook) known = static_cast<std::size_t>(notes);
     auto target = std::max(need, page.hits.capacity() * 2);
     if (known >= need) target = std::min(target, known);
@@ -386,7 +386,7 @@ void Panels::refresh(bool reset) {
     if (!owner_) return;
     if (!navigation) {
         // Scrolling replaces paging: reload as many rows as are loaded, from the top.
-        const bool same = valid_ && pageBook_ == query.notebook;
+        const bool same = valid_ && pageBook_ == place();
         query.limit = same ? static_cast<unsigned>(std::clamp<std::size_t>(page.hits.size(), 50, 1000)) : 50;
         reset = true;
     }
@@ -476,6 +476,7 @@ bool Panels::receive() {
                     row.edited = std::move(fresh.edited);
                     row.ribbons = fresh.ribbons;
                     row.questions = fresh.questions;
+                    row.pinned = fresh.pinned;
                 }
                 row.detailed = true;
             }
@@ -483,7 +484,7 @@ bool Panels::receive() {
             return true;
         }
         page = std::move(*completed_);
-        pageBook_ = query.notebook;
+        pageBook_ = place();
     }
     populateBooks();
     if (query.notebook > 0 && !book(query.notebook)) {
@@ -547,7 +548,8 @@ void Panels::describe() {
 
 void Panels::selectBook(NoteId id) {
     if (!owner_) return;
-    query.notebook = id;
+    query.ribbons = id == ribbonsPlace;
+    query.notebook = query.ribbons ? 0 : id;
     populateBooks();
     refresh();
 }

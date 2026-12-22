@@ -13,7 +13,9 @@ namespace {
 void reorder(sqlite3* db, NoteId id, bool notebook, bool up) {
     const std::string table = notebook ? "notebooks" : "notes";
     const std::string condition = notebook ? "a.id<>1 AND b.id<>1" :
-        "a.notebook_id=b.notebook_id AND a.deleted_utc IS NULL AND b.deleted_utc IS NULL";
+        "a.notebook_id=b.notebook_id AND a.deleted_utc IS NULL AND b.deleted_utc IS NULL "
+        // Pinned notes are listed first, so each group keeps its own order.
+        "AND (a.pinned_utc IS NULL)=(b.pinned_utc IS NULL)";
     const auto sql = "SELECT a.sort_key,b.id,b.sort_key FROM " + table + " a JOIN " + table +
         " b ON " + condition + " WHERE a.id=? AND (b.sort_key,b.id)" +
         (up ? "<" : ">") + "(a.sort_key,a.id) ORDER BY " +
@@ -59,7 +61,8 @@ std::string expression(const LibraryQuery& query) {
 
 std::string filter(const LibraryQuery& query) {
     if (query.notebook < 0) return "n.deleted_utc IS NOT NULL";
-    if (!query.notebook) return "n.deleted_utc IS NULL";
+    if (!query.notebook) return query.ribbons ?
+        "n.deleted_utc IS NULL AND n.id IN (SELECT note_id FROM anchors WHERE question=0)" : "n.deleted_utc IS NULL";
     return "n.deleted_utc IS NULL AND n.notebook_id=" + std::to_string(query.notebook);
 }
 
@@ -91,17 +94,32 @@ void excerpt(Hit& h, const std::u16string& value, std::size_t at, std::size_t le
 }
 
 void titles(sqlite3* db, const LibraryQuery& query, Page& page) {
-    const std::string key = query.notebook > 0 ? "n.sort_key" : "-n.activity";
-    auto sql = std::string("SELECT ") + columns + key + " FROM notes n" + joinBook + "WHERE " + filter(query);
-    if (query.after.id) sql += " AND (" + key + ",n.id)>(?1,?2)";
-    sql += " ORDER BY " + std::string(query.notebook > 0 ? "n.sort_key" : "n.activity DESC") + ",n.id LIMIT " +
-        std::to_string(pageSize(query) + 1);
-    Statement row(db,sql.c_str());
-    if (query.after.id) {
-        row.bind(1,query.after.key);
-        row.bind(2,query.after.id);
-    }
-    while (row.next()) page.hits.push_back(hit(row,{row.number(5),0,row.number(0)}));
+    const bool ordered = query.notebook > 0;
+    const std::string key = ordered ? "n.sort_key" : "-n.activity";
+    const auto list = [&](const char* group, int source, bool after) {
+        auto sql = std::string("SELECT ") + columns + key + " FROM notes n" + (source < 0 ? " INDEXED BY notes_pinned" : "") +
+            joinBook + "WHERE " + filter(query) + group;
+        if (after) sql += " AND (" + key + ",n.id)>(?1,?2)";
+        sql += " ORDER BY " + std::string(ordered ? "n.sort_key" : "n.activity DESC") + ",n.id LIMIT " +
+            std::to_string(pageSize(query) + 1 - page.hits.size());
+        Statement row(db,sql.c_str());
+        if (after) {
+            row.bind(1,query.after.key);
+            row.bind(2,query.after.id);
+        }
+        while (row.next()) {
+            page.hits.push_back(hit(row,{row.number(5),0,row.number(0)}));
+            page.hits.back().cursor.source = source;
+            page.hits.back().pinned = source < 0;
+        }
+    };
+    const bool after = query.after.id != 0;
+    if (!ordered) return list("",0,after);
+    // Two indexed walks: one sort over both groups would read the whole notebook for every page.
+    // Left to itself SQLite walks the notebook for the few pins too, so their index is named.
+    const bool pinnedLeft = !after || query.after.source < 0;
+    if (pinnedLeft) list(" AND n.pinned_utc IS NOT NULL",-1,after);
+    if (page.hits.size() <= pageSize(query)) list(" AND n.pinned_utc IS NULL",0,after && !pinnedLeft);
 }
 
 void search(sqlite3* db, const LibraryQuery& q, Page& page, int source, const Progress& progress) {
@@ -215,13 +233,15 @@ void snippets(sqlite3* db, const LibraryQuery& q, Page& page) {
 // Row details for the note list. Each is an indexed lookup per visible row.
 void details(sqlite3* db, Page& page) {
     Statement blocks(db,"SELECT text_utf8 FROM blocks WHERE note_id=? ORDER BY sort_key,id LIMIT 6");
-    Statement manual(db,"SELECT manual_title IS NOT NULL AND manual_title<>'' FROM notes WHERE id=?");
+    Statement manual(db,"SELECT manual_title IS NOT NULL AND manual_title<>'',pinned_utc IS NOT NULL FROM notes WHERE id=?");
     Statement marks(db,"SELECT coalesce(sum(question=0),0),coalesce(sum(question=1),0) FROM anchors WHERE note_id=?");
     Statement edited(db,"SELECT max(created_utc) FROM revisions WHERE note_id=?");
     constexpr std::size_t snippetSize = 140;
     for (auto& h : page.hits) {
         manual.bind(1,h.note);
-        const bool named = manual.next() && manual.number(0);
+        const bool found = manual.next();
+        const bool named = found && manual.number(0);
+        h.pinned = found && manual.number(1);
         manual.reset();
         blocks.bind(1,h.note);
         // The derived title is the first non-empty line, so the snippet starts after it.
@@ -282,6 +302,9 @@ void counts(sqlite3* db, Page& page) {
     }
     Statement trashed(db,"SELECT count(*) FROM notes WHERE deleted_utc IS NOT NULL");
     if (trashed.next()) page.trashed = static_cast<int>(trashed.number(0));
+    Statement marked(db,"SELECT count(DISTINCT a.note_id) FROM anchors a JOIN notes n ON n.id=a.note_id "
+                        "WHERE a.question=0 AND n.deleted_utc IS NULL");
+    if (marked.next()) page.marked = static_cast<int>(marked.number(0));
     Statement due(db,"SELECT count(*) FROM anchors a JOIN notes n ON n.id=a.note_id WHERE a.question=1 AND "
                      "a.block_id IS NOT NULL AND a.review_key<>0 AND n.deleted_utc IS NULL AND "
                      "(a.due_utc IS NULL OR a.due_utc<=datetime('now'))");
@@ -338,6 +361,10 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
         break;
     case Mutation::up:
     case Mutation::down: reorder(db_,note,false,change.kind == Mutation::up); break;
+    case Mutation::pin:
+        update(db_,"UPDATE notes SET pinned_utc=coalesce(pinned_utc,datetime('now')) WHERE id=? AND deleted_utc IS NULL",note);
+        break;
+    case Mutation::unpin: update(db_,"UPDATE notes SET pinned_utc=NULL WHERE id=? AND deleted_utc IS NULL",note); break;
     case Mutation::bookUp:
     case Mutation::bookDown: reorder(db_,id,true,change.kind == Mutation::bookUp); break;
     case Mutation::renameNote: {
@@ -369,6 +396,38 @@ std::optional<Note> readNote(const std::filesystem::path& directory, NoteId note
     Note result;
     if (!loadNote(reader.get(),note,result)) return {};
     return result;
+}
+
+bool notePinned(const std::filesystem::path& directory, NoteId note) {
+    if (note <= 0) return false;
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    Statement query(reader.get(),"SELECT pinned_utc IS NOT NULL FROM notes WHERE id=?");
+    query.bind(1,note);
+    return query.next() && query.number(0);
+}
+
+TodayNote findToday(const std::filesystem::path& directory, NoteId preferred, const std::string& name,
+                    const std::string& title) {
+    TodayNote today;
+    const auto path = directory.u8string();
+    auto reader = sql::open(activeLibraryFile(reinterpret_cast<const char*>(path.c_str())),SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(reader.get(),200));
+    sql::execute(reader.get(),"BEGIN");
+    Statement book(reader.get(),"SELECT id,appearance FROM notebooks WHERE id=?1 OR (id<>1 AND title=?2 COLLATE NOCASE) "
+                                "ORDER BY id<>?1,sort_key,id LIMIT 1");
+    book.bind(1,preferred);
+    book.bind(2,name);
+    if (!book.next()) return today;
+    today.notebook = book.number(0);
+    today.defaults = decodeAppearance(book.string(1)).value();
+    Statement note(reader.get(),"SELECT id FROM notes WHERE notebook_id=? AND deleted_utc IS NULL AND "
+                                "coalesce(manual_title,derived_title)=? ORDER BY activity DESC,id LIMIT 1");
+    note.bind(1,today.notebook);
+    note.bind(2,title);
+    if (note.next()) today.note = note.number(0);
+    return today;
 }
 
 LinkTarget linkTarget(const std::filesystem::path& directory, NoteId note) {

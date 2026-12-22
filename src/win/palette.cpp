@@ -65,6 +65,8 @@ Icon commandIcon(UINT id) {
     case unlinkCommand:
     case openLinkCommand:
     case sourceCommand: return Icon::link;
+    case pinCommand: return Icon::pin;
+    case todayCommand: case dateCommand: return Icon::calendar;
     case settingsCommand: return Icon::settings;
     case noteInfoCommand: return Icon::info;
     case commandPalette: return Icon::keyboard;

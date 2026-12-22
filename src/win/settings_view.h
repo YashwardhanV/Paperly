@@ -22,6 +22,7 @@ constexpr int settingsThemeBase = 500;    // Follow Windows, Light, Dark
 constexpr int settingsPaperBase = 510;    // Notebook, Clean, Study for new notebooks
 constexpr int settingsZoomOut = 520, settingsZoomIn = 521, settingsZoomReset = 522, settingsZoomValue = 523;
 constexpr int settingsAutoformat = 530, settingsHideToolbar = 531, settingsToolbar = 532, settingsWrap = 533;
+constexpr int settingsJournal = 534;       // Opens a menu of notebooks for Today
 constexpr int settingsHotkeyBase = 540;   // Ctrl+Alt+N, Ctrl+Alt+Shift+N, Off
 constexpr int settingsMotionBase = 550;   // Follow Windows, Full, Reduced, Off
 constexpr int settingsBackup = 560, settingsOpenFolder = 561, settingsRestore = 562, settingsLocation = 563;
@@ -35,6 +36,7 @@ struct SettingsState {
     UINT hotkey{};         // hotkeyDefault, hotkeyAlternate, hotkeyOff
     int motion{};
     int newPaper{-1};
+    std::wstring journal;  // The notebook Today uses
     std::wstring library;  // The data folder
     std::wstring version;
 };
@@ -47,6 +49,7 @@ public:
         std::function<void(int)> newPaper;     // -1, 0, 1 or 2
         std::function<void()> openFolder;
         std::function<void()> close;
+        std::function<void(HWND button)> chooseJournal;
     };
 
     SettingsView() = default;

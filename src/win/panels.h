@@ -11,6 +11,8 @@
 
 namespace paperly {
 constexpr UINT marginMessage = WM_APP + 12, firstMarker = 600;
+// chrome=new: the notes with a ribbon (U6), as a place for Panels::selectBook. Not a notebook.
+constexpr NoteId ribbonsPlace = -3;
 constexpr UINT pageMessage = WM_APP + 10, scanMessage = WM_APP + 11;
 
 std::optional<std::string> ask(HWND owner, const wchar_t* caption, const wchar_t* label,
@@ -33,6 +35,8 @@ public:
     void progress(WPARAM generation, LPARAM counts);
     void focusSearch(NoteId notebook);
     void selectBook(NoteId id);
+    // The place selectBook chose: a notebook, 0 for Recent, -1 for Trash, or ribbonsPlace.
+    NoteId place() const { return query.ribbons ? ribbonsPlace : query.notebook; }
     void study(const EditorDocument& doc, bool headings);
     void margin(HWND editor, const EditorDocument& doc, bool visible, HFONT font);
     int marker(UINT id) const;
@@ -90,7 +94,7 @@ private:
     void setCurrent(int index);
     void reserveFor(std::size_t incoming);
     void follow(LibraryQuery next);
-    NoteId pageBook_{-2};
+    NoteId pageBook_{-2};  // The place the page was read for.
     std::mutex mutex_;
     std::condition_variable ready_;
     std::atomic_uint64_t serial_{};

@@ -3,7 +3,7 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 22 December 2026
 
-**Four of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists` and note links on `ui/u6-note-links`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other five features.**
+**Five of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, and Pin and Today on `ui/u6-pin-today`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other four features.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -18,6 +18,9 @@
 - **Linked from:** a strip under the page names the notes that link here. F6 reaches it. It is read again after each save, and only shows when there is something to show.
 - **Links in storage:** a span of kind 3 whose value is the note id, with no schema change, so renaming and moving do not touch it. The page keeps the words the link was made with.
 - **Links elsewhere:** `[[Title]]` in Markdown and TXT, with the words kept when they differ. EPUB and PDF lead to the chapter when the note is in the same export. Links pasted from Paperly's own copy are links again in the same library. Classic draws links but cannot make or open them.
+- **Pin:** Ctrl+Alt+P or the row menu keeps a note at the top of its notebook, with a pin and “Pinned” on its row. Pins are reordered among themselves, and stay through a save, a rename, a restart, and Trash and back. The column came with schema v6.
+- **Today:** Ctrl+D, or Today in the sidebar, saves the open note and opens the day's note with the caret at the end. The first use makes the Journal notebook; Settings can choose another.
+- **Ribbons:** a sidebar row that lists the notes with a ribbon, newest first.
 
 ### U6 exit gate
 
@@ -42,7 +45,12 @@
 - **Note links ([Debug log](out/ui-u6-links-gcc-debug/evidence/results.log), [Release log](out/ui-u6-links-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-links` passed in both. `ui_links.py` covers making, opening, renaming, moving, Trash, a selection, a restart, revision, Quick Note, classic and screenshots in light and dark. In Release: palette search p95 32.3 ms, note switch p95 47.2 ms, typing to paint p95 7.1 ms, 100 capture cycles at p95 paste 56.2 ms.
 - **Note switch is slightly slower.** In four [paired runs](out/ui-u6-evidence/links-repeat) against checklists the median was 43.2 to 45.9 ms against 40.9 to 42.0, higher in every pair, about 3.6 ms on average. The budget is 180 ms. The backlinks query is indexed and takes about 0.1 ms on 10,000 notes, so the rest is probably the extra read opening the library; that was not measured on its own.
 
+- **Pin and Today ([Debug log](out/ui-u6-pin-gcc-debug/evidence/results.log), [Release log](out/ui-u6-pin-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-pin` passed in both; in Debug, `export_ui.py` was also run again after its test fix below. [`tests/ui_pin.py`](tests/ui_pin.py) covers pinning by keyboard from the list and the page, order, restart, Trash, Today, its notebook, a busy library, Quick Note, classic and screenshots in light and dark. `library_test` reads pinned lists at six page sizes. In Release: palette search p95 32.3 ms, note switch p95 48.3 ms, typing to paint p95 6.3 ms, 100 capture cycles at p95 paste 71.7 ms.
+- **The paste figure is the PC, not this change.** It was 56.2 ms for note links. Three [paired runs](out/ui-u6-evidence/pin/paste) gave 71.3 to 90.3 ms for note links and 69.4 to 85.1 for this build.
+
 ### Runs that did not count
+
+- The first Release run for Pin and Today stopped in `export_ui.py`. A sheet is shown an instant before it blocks the one below, and the test looked in between. The app takes no input in that instant. The test now waits, and the full Release run was repeated.
 
 - The first Release run for note links stopped in `ui_copy.py`. A list refresh came 72 ms after a save, not the usual 10, and moved the selection off the row the test was about to open. The app keeps the row while the list has focus, which the private station cannot give it, so the test now waits for the refresh. That run also had one note switch of 600 ms. Neither delay came back in 16 repeats and 120 switches, and their cause was not found.
 
@@ -55,6 +63,8 @@
 - Copy for AI pasted into Claude or ChatGPT, the row menu opened by hand, and the bubble in dark.
 - Narrator on a checklist. The box is painted, so its state is spoken only when it changes.
 - Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
+- Narrator on a pinned row, Today and Ribbons, and those rows in high contrast on a real desktop.
+- The notebook menu in Settings by mouse, and AltGr+P on a keyboard where it types a letter. The code for it has no test, because that needs another keyboard layout.
 - Narrator on the `[[` list, a link and “Linked from”; links in high contrast on a real desktop and in EPUB readers.
 - How the toast looks in light, dark and high contrast, and Narrator reading it.
 - 150 % and 200 % scaling.

@@ -170,8 +170,8 @@ U2 is the largest phase: the combo box, list box and nine buttons in `panels.cpp
   - Dispatch p95 was 6.9 ms and typing p95 4.9 ms.
   - Commit grew 2.15 MiB.
   - Snippets are kept only within 300 rows of the view.
-- [ ] Keyboard only: reach, open, rename, move, reorder, pin and trash a note.
-  - Everything passes except Pin, which moves to U6.
+- [x] Keyboard only: reach, open, rename, move, reorder, pin and trash a note.
+  - Pin arrived in U6, on Ctrl+Alt+P.
 - [x] Narrator reads a row as “Collections Framework, Java Notes, today 9:41, 1 ribbon, 2 questions”.
   - The accessible name adds “, open” for the open note.
   - The time follows the locale.
@@ -293,7 +293,7 @@ U5 moves revision onto the page itself and adds spaced review, so questions come
 - Again and Hard use fixed steps on the first review; Easy also raises ease by 0.1.
 - Review reads an answer from the library only when it is revealed. A code answer is its whole code block.
 - Grades are saved in a queue of their own, so they never wait for the editor's save. A grade that fails to save brings its question back.
-- Classic keeps its Revision mode dialog (`IDD_REVIEW`) until U7. The Ribbons and Today rows wait for U6.
+- Classic keeps its Revision mode dialog (`IDD_REVIEW`) until U7. The Ribbons and Today rows arrived in U6.
 
 ## Phase U6 · New features
 
@@ -317,7 +317,7 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 2. **Copy as Markdown.** Title as `#`, headings, lists, quotes, ```` ``` ```` code with language, `==highlight==`, `- [ ]` tasks, links as `[[Title]]`. “Copy for AI” adds one line with the notebook and source. Available on a note, a selection and in the bubble.
 3. **Checklists.** ` [ ]  ` or the slash menu makes a task. Clicking the box or Ctrl+Shift+Enter toggles it as one undo step. Done items show struck through in `inkSecondary`. Exports: TXT `[ ]` and `[x]`, EPUB and PDF a box glyph.
 4. **Note links.** `[[` opens a title search popup; Enter inserts a link span holding the note id, so renames never break it. Ctrl+click or Enter on a link opens the note, as §14 asks for intentional activation. A “Linked from” footer below the last block lists backlinks. A link to a trashed note shows struck through.
-5. **Pin and Today.** Pin from the row menu or Ctrl+Shift+P; pinned notes sit at the top of their notebook. Today (Ctrl+D) opens or creates a note titled like “Sat 19 Dec 2026” in the notebook chosen in Settings (default Journal), caret at the end.
+5. **Pin and Today.** Pin from the row menu or Ctrl+Alt+P (Ctrl+Shift+P is the command list); pinned notes sit at the top of their notebook. Today (Ctrl+D) opens or creates a note titled like “Sat 19 Dec 2026” in the notebook chosen in Settings (default Journal), caret at the end.
 6. **Sort Inbox** (board 9). One Inbox note at a time, large. Keys 1–9 move it to a notebook, P pins, Del trashes, → skips. Shows “4 of 12” and ends on “Inbox is empty”. One notebook is marked “suggested”: the one holding the most FTS matches for the note’s five rarest words, computed on the reader thread.
 7. **Version history** (board 12). Versions grouped by day with time and size change. Selecting one shows it read-only with differences against now: added text underlined in `success`, removed text struck in `danger`. Diff by block id first, then words inside changed blocks; blocks over 64 KiB show “changed” without word detail. Restore creates a new revision, as today.
 8. **Automatic backups.** Once a day, 60 s after launch on a low-priority thread, run the existing online backup into `%LOCALAPPDATA%\Paperly\Backups`. Keep 7 daily and 4 weekly copies. Settings can point it at any folder, such as a OneDrive folder, which gives an off-device copy without building sync. Typing pauses the backup step loop; it never runs during Quick Note capture.
@@ -330,7 +330,7 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [x] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, and note links on `ui/u6-note-links`; the other five features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, and Pin and Today on `ui/u6-pin-today`; the other four features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
 - The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. Links come back as links only in the library they were copied from.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
@@ -351,6 +351,11 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - Links are not made in Quick Note, in code, inside another link or across paragraphs. The Link command on linked text removes the link.
 - In EPUB and PDF a link to a note in the same export leads to its chapter; other links are only underlined.
 - `chrome=classic` draws links and keeps them through edits, but cannot make or open them, and does not strike through a link to Trash.
+- Pin is Ctrl+Alt+P, chosen by the user, because U1 gave Ctrl+Shift+P to the command list. Ctrl+Alt is AltGr on some keyboards; where the right Alt key with P types a letter, it still does.
+- Each pinned row shows a pin and the word “Pinned” instead of one “Pinned” label above the group, because the rows are one list of equal heights. Pins keep the notebook's own order and are reordered among themselves. Recent shows the pin but keeps its order.
+- Today creates the Journal notebook on its first use, and the note at once, with the date as its title. The arrow keys pass the Today row; Enter or a click opens the note.
+- Today finds its note by title in its notebook, so a renamed one is not found and Ctrl+D starts another. Restoring a library sets the notebook back to Journal.
+- `chrome=classic` lists pinned notes first too, without a mark, and has neither command.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

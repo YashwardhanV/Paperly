@@ -45,17 +45,22 @@ def width_dip(frame, control):
     return (area.right - area.left) * 96 / dpi_for(frame)
 
 
+def focused(control):
+    return send(control, 0x100C, -1, 1)  # LVM_GETNEXTITEM, LVNI_FOCUSED
+
+
 def choose_place(app, sidebar, name):
-    """Arrow through the sidebar until the named place is selected."""
+    """Arrow through the sidebar until the keyboard is on the named place. A refresh can move the
+    selection from Today or New notebook back to the current place, but never the focus."""
     press(sidebar, VK_HOME)
     # Wait for Home to land, or a Down posted next can return the selection to where it started.
-    until(lambda: selected(sidebar) == 0, "sidebar home")
+    until(lambda: focused(sidebar) == 0, "sidebar home")
     for _ in range(12):
-        current = selected(sidebar)
+        current = focused(sidebar)
         if current >= 0 and row_text(app, sidebar, current).startswith(name + ","):
             return
         press(sidebar, VK_DOWN)
-        until(lambda: selected(sidebar) != current, "sidebar moves")
+        until(lambda: focused(sidebar) != current, "sidebar moves")
     raise AssertionError(f"{name} not in the sidebar: {rows(app, sidebar)}")
 
 

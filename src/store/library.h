@@ -11,8 +11,9 @@ struct Notebook {
     Appearance defaults;
 };
 // renameNote sets the manual title of a note that is not open in the editor; an
-// empty name returns it to its first line.
-enum class Mutation { create, rename, remove, discard, move, up, down, bookUp, bookDown, renameNote };
+// empty name returns it to its first line. pin and unpin (U6) leave the note's revision alone,
+// so an editor that holds the note can still save it.
+enum class Mutation { create, rename, remove, discard, move, up, down, bookUp, bookDown, renameNote, pin, unpin };
 struct LibraryChange {
     Mutation kind{};
     NoteId notebook{};
@@ -23,6 +24,7 @@ struct LibraryChange {
 // typing: words, with a prefix match on the last word only (the word still being typed).
 enum class SearchMode { words, prefix, literal, typing };
 enum class Scope { both, titles, body };
+// source: 0 for titles and 1 for text. A notebook's listing starts with its pinned notes, at -1.
 struct Cursor {
     std::int64_t key{};
     int source{};
@@ -44,6 +46,8 @@ struct LibraryQuery {
     // U6: the notes that link to this note as hits, latest activity first and 50 at most, and
     // the notes it links to as Page targets. Nothing else is read.
     NoteId linksOf{};
+    // U6, with notebook 0: only notes that hold a ribbon.
+    bool ribbons{};
 };
 struct Hit {
     NoteId note{}, notebook{};
@@ -60,6 +64,7 @@ struct Hit {
     std::u16string snippet{};
     std::string edited{};
     int ribbons{}, questions{};
+    bool pinned{};
 };
 // A note that a link leads to (U6). gone: it was deleted forever.
 struct LinkTarget {
@@ -76,6 +81,7 @@ struct Page {
     std::vector<std::pair<NoteId,int>> counts;
     int trashed{}, total{};
     int due{};  // Questions due for review (U5).
+    int marked{};  // Live notes with a ribbon (U6).
     std::vector<LinkTarget> targets;
 };
 // Note info (U4): when a note was first and last saved, and how many versions it keeps.
@@ -87,6 +93,18 @@ NoteFacts noteFacts(const std::filesystem::path& directory, NoteId note);
 // One note as last saved, read without the writer (U6: copying a note from its row). Nothing
 // when it is gone or in Trash.
 std::optional<Note> readNote(const std::filesystem::path& directory, NoteId note);
+
+// Whether a note is pinned to the top of its notebook (U6).
+bool notePinned(const std::filesystem::path& directory, NoteId note);
+
+// The notebook for Today, and the note there with this title (U6). notebook is 0 when neither the
+// preferred notebook nor one with this name exists; note is 0 when there is no such live note.
+struct TodayNote {
+    NoteId notebook{}, note{};
+    Appearance defaults;
+};
+TodayNote findToday(const std::filesystem::path& directory, NoteId preferred, const std::string& name,
+                    const std::string& title);
 
 // Where a link leads now.
 LinkTarget linkTarget(const std::filesystem::path& directory, NoteId note);

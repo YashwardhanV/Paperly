@@ -91,6 +91,9 @@ int bodySize(Face face) {
     return face == Face::reading ? 17 : face == Face::mono ? 15 : 20;
 }
 
+// A task's box and the space it takes before the text, in the page's units.
+constexpr int taskSize = 14, taskIndent = 20;
+
 int lineHeight(Role role, Face face) {
     switch (role) {
     case Role::title: return 44;
@@ -101,10 +104,23 @@ int lineHeight(Role role, Face face) {
     }
 }
 
+// Rich Edit's text object model, or null. The caller releases it.
+ITextDocument* textLayout(HWND editor) {
+    IUnknown* ole{};
+    ITextDocument* layout{};
+    if (SendMessageW(editor, EM_GETOLEINTERFACE, 0, reinterpret_cast<LPARAM>(&ole)) && ole) {
+        // IID_ITextDocument is declared by tom.h but absent from MinGW's libuuid.
+        constexpr IID textDocumentId{0x8cc497c0, 0xa1df, 0x11ce, {0x80,0x98,0,0xaa,0,0x47,0xbe,0x5d}};
+        ole->QueryInterface(textDocumentId, reinterpret_cast<void**>(&layout));
+        ole->Release();
+    }
+    return layout;
+}
+
 void applyBlock(HWND editor, const Surface& surface, BlockStyle style, bool defaults = false) {
     const auto role = style.role;
     const bool list = role == Role::list, code = role == Role::code;
-    const bool title = role == Role::title;
+    const bool title = role == Role::title, task = role == Role::task;
     const bool heading = title || role == Role::heading2 || role == Role::heading3;
     const auto face = surface.substituted ? Face::reading : surface.appearance.face;
     const int size = code ? 15 : title ? 30 : role == Role::heading2 ? 24 : role == Role::heading3 ? 21 : bodySize(face);
@@ -112,11 +128,13 @@ void applyBlock(HWND editor, const Surface& surface, BlockStyle style, bool defa
                       heading ? L"Segoe UI" : surface.body.c_str();
     CHARFORMAT2W font{};
     font.cbSize = sizeof(font);
-    font.dwMask = CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_COLOR | CFM_BACKCOLOR | CFM_UNDERLINE;
+    font.dwMask = CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_ITALIC | CFM_COLOR | CFM_BACKCOLOR | CFM_UNDERLINE |
+                  CFM_STRIKEOUT;
     font.dwEffects = heading && !(title && surface.appearance.cursive) ? CFE_BOLD : 0;
     if (role == Role::quote) font.dwEffects |= CFE_ITALIC;
+    if (style.done) font.dwEffects |= CFE_STRIKEOUT;
     font.yHeight = size * 15;
-    font.crTextColor = surface.ink;
+    font.crTextColor = style.done ? surface.secondary : surface.ink;
     font.crBackColor = code && !surface.contrast ? surface.code : surface.paper;
     lstrcpynW(font.szFaceName, name, LF_FACESIZE);
     if (defaults) SendMessageW(editor, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&font));
@@ -128,7 +146,7 @@ void applyBlock(HWND editor, const Surface& surface, BlockStyle style, bool defa
     para.dwMask = PFM_ALIGNMENT | PFM_NUMBERING | PFM_STARTINDENT | PFM_OFFSET | PFM_LINESPACING | PFM_TABSTOPS;
     para.wAlignment = align[static_cast<int>(style.alignment)];
     para.wNumbering = list ? PFN_BULLET : 0;
-    para.dxStartIndent = 15 * (list ? 8 + 24 * style.depth : role == Role::quote ? 28 : code ? 12 : 8);
+    para.dxStartIndent = 15 * (list ? 8 + 24 * style.depth : task ? 8 + 24 * style.depth + taskIndent : role == Role::quote ? 28 : code ? 12 : 8);
     para.dxOffset = list ? 300 : 0;
     para.bLineSpacingRule = 3; // At least this high. Fallback glyphs can extend the line.
     para.dyLineSpacing = lineHeight(role, face) * 15;
@@ -191,6 +209,9 @@ void Surface::resolve(const Appearance& value, const Theme& theme) {
     code = theme.code;
     highlight = theme.highlight;
     ink = theme.inks[static_cast<std::size_t>(value.ink)];
+    secondary = theme.chromeSecondary;
+    accent = theme[Token::accent];
+    onAccent = theme[Token::onAccent];
 }
 
 void Surface::resolve(const Appearance& value, bool night, bool highContrast) {
@@ -258,11 +279,139 @@ void Surface::project(HWND editor, const EditorDocument& doc, std::size_t first,
 }
 
 void Surface::draw(HWND editor, const EditorDocument& doc, HDC target) const {
-    if (!appearance.ruled || contrast || doc.styles().empty()) return;
+    if (doc.styles().empty()) return;
+    const bool tasks = std::ranges::find(doc.styles(), Role::task, &BlockStyle::role) != doc.styles().end();
+    const bool rules = appearance.ruled && !contrast;
+    if (!rules && !tasks) return;
     RECT area{};
     GetClientRect(editor, &area);
     const auto dc = target ? target : GetDC(editor);
     if (!dc) return;
+    if (rules) drawRules(editor, doc, dc, area);
+    if (tasks) drawTasks(editor, doc, dc, area);
+    if (!target) ReleaseDC(editor, dc);
+}
+
+std::optional<RECT> Surface::taskBox(HWND editor, const EditorDocument& doc, std::size_t block) const {
+    if (block >= doc.styles().size() || doc.styles()[block].role != Role::task) return {};
+    const auto style = doc.styles()[block];
+    const int dpi = static_cast<int>(GetDpiForWindow(editor));
+    const auto pixels = [&](int dip) { return std::max(1, MulDiv(dip * zoom, dpi, 9600)); };
+    const int offset = doc.start(block);
+    POINTL point{};
+    SendMessageW(editor, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&point), offset);
+    int left = static_cast<int>(point.x) - pixels(taskIndent);
+    if (style.alignment == Alignment::start || style.alignment == Alignment::justify) {
+        // From the margin, not the first character: in right-to-left text that one is at the far end.
+        RECT page{};
+        SendMessageW(editor, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
+        POINT scroll{};
+        SendMessageW(editor, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll));
+        left = page.left - scroll.x + pixels(8 + 24 * style.depth);
+    }
+    // Centred on the capitals of the first line. The line's spare height is above the text.
+    const auto face = substituted ? Face::reading : appearance.face;
+    const int size = pixels(taskSize);
+    const auto line = SendMessageW(editor, EM_EXLINEFROMCHAR, 0, offset);
+    const auto next = SendMessageW(editor, EM_LINEINDEX, line + 1, 0);
+    POINTL below{};
+    if (next >= 0) SendMessageW(editor, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&below), next);
+    const int height = below.y > point.y ? static_cast<int>(below.y - point.y) : pixels(lineHeight(style.role, face));
+    int top = static_cast<int>(point.y) + (height - size) / 2;
+    if (const auto layout = textLayout(editor)) {
+        ITextRange* range{};
+        if (SUCCEEDED(layout->Range(offset, offset, &range)) && range) {
+            LONG x{}, baseline{};
+            if (range->GetPoint(tomStart | tomClientCoord | TA_BASELINE, &x, &baseline) == S_OK && baseline > point.y)
+                top = static_cast<int>(baseline) - pixels(bodySize(face)) * 36 / 100 - size / 2;
+            range->Release();
+        }
+        layout->Release();
+    }
+    return RECT{left, top, left + size, top + size};
+}
+
+std::optional<std::size_t> Surface::taskAt(HWND editor, const EditorDocument& doc, POINT point) const {
+    if (doc.styles().empty()) return {};
+    POINTL at{point.x, point.y};
+    const auto offset = static_cast<int>(SendMessageW(editor, EM_CHARFROMPOS, 0, reinterpret_cast<LPARAM>(&at)));
+    if (offset < 0) return {};
+    const auto block = doc.blockAt(std::min(offset, static_cast<int>(doc.text().size())));
+    auto box = taskBox(editor, doc, block);
+    if (!box) return {};
+    const int slack = (box->right - box->left) / 4;     // Easier to hit, and clear of the text.
+    InflateRect(&*box, slack, slack);
+    return PtInRect(&*box, point) ? std::optional(block) : std::nullopt;
+}
+
+void Surface::drawTasks(HWND editor, const EditorDocument& doc, HDC dc, RECT area) const {
+    const auto& styles = doc.styles();
+    const int length = static_cast<int>(doc.text().size());
+    // Smooth edges: drawn four times as large and scaled down. Opaque, so painting twice is harmless.
+    constexpr int scale = 4;
+    const auto memory = CreateCompatibleDC(dc);
+    if (!memory) return;
+    HBITMAP bitmap{};
+    HGDIOBJ previous{};
+    int side{};
+    const auto saved = SaveDC(dc);
+    RECT page{};
+    SendMessageW(editor, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&page));
+    IntersectClipRect(dc, 0, page.top, area.right, page.bottom);
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    for (auto i = doc.blockAt(std::clamp(topAnchor(editor), 0, length)); i < styles.size(); ++i) {
+        if (styles[i].role != Role::task) {
+            POINTL point{};
+            SendMessageW(editor, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&point), doc.start(i));
+            if (point.y >= area.bottom) break;
+            continue;
+        }
+        const auto box = taskBox(editor, doc, i);
+        if (!box || box->top >= area.bottom) break;
+        if (box->bottom <= 0) continue;
+        const int size = box->right - box->left;
+        if (!bitmap) {
+            side = size * scale;
+            bitmap = CreateCompatibleBitmap(dc, side, side);
+            if (!bitmap) break;
+            previous = SelectObject(memory, bitmap);
+        }
+        const bool done = styles[i].done;
+        const RECT whole{0, 0, side, side};
+        SetDCBrushColor(memory, paper);
+        FillRect(memory, &whole, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        const int stroke = std::max(scale, side / 11), half = stroke / 2;
+        const auto edge = CreatePen(PS_INSIDEFRAME, stroke, done ? accent : secondary);
+        const auto oldPen = SelectObject(memory, edge);
+        const auto oldBrush = SelectObject(memory, GetStockObject(DC_BRUSH));
+        SetDCBrushColor(memory, done ? accent : paper);
+        RoundRect(memory, 0, 0, side, side, side * 2 / 5, side * 2 / 5);
+        SelectObject(memory, oldPen);
+        DeleteObject(edge);
+        if (done) {
+            const LOGBRUSH ink{BS_SOLID, onAccent, 0};
+            const auto mark = ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_ROUND | PS_JOIN_ROUND,
+                                           static_cast<DWORD>(stroke + half), &ink, 0, nullptr);
+            SelectObject(memory, mark);
+            const POINT tick[]{{side * 25 / 100, side * 52 / 100}, {side * 43 / 100, side * 70 / 100},
+                               {side * 76 / 100, side * 33 / 100}};
+            Polyline(memory, tick, 3);
+            SelectObject(memory, oldPen);
+            DeleteObject(mark);
+        }
+        SelectObject(memory, oldBrush);
+        StretchBlt(dc, box->left, box->top, size, size, memory, 0, 0, side, side, SRCCOPY);
+    }
+    RestoreDC(dc, saved);
+    if (bitmap) {
+        SelectObject(memory, previous);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(memory);
+}
+
+void Surface::drawRules(HWND editor, const EditorDocument& doc, HDC dc, RECT area) const {
     const auto previous = SelectObject(dc, GetStockObject(DC_PEN));
     SetDCPenColor(dc, rule);
     const int dpi = static_cast<int>(GetDpiForWindow(editor));
@@ -271,14 +420,7 @@ void Surface::draw(HWND editor, const EditorDocument& doc, HDC target) const {
         MoveToEx(dc, 0, y, nullptr);
         LineTo(dc, area.right, y);
     };
-    IUnknown* ole{};
-    ITextDocument* layout{};
-    if (SendMessageW(editor, EM_GETOLEINTERFACE, 0, reinterpret_cast<LPARAM>(&ole)) && ole) {
-        // IID_ITextDocument is declared by tom.h but absent from MinGW's libuuid.
-        constexpr IID textDocumentId{0x8cc497c0, 0xa1df, 0x11ce, {0x80,0x98,0,0xaa,0,0x47,0xbe,0x5d}};
-        ole->QueryInterface(textDocumentId, reinterpret_cast<void**>(&layout));
-        ole->Release();
-    }
+    const auto layout = textLayout(editor);
     const auto face = substituted ? Face::reading : appearance.face;
     const int step = pixels(lineHeight(Role::paragraph, face));
     auto line = SendMessageW(editor, EM_GETFIRSTVISIBLELINE, 0, 0);
@@ -312,6 +454,5 @@ void Surface::draw(HWND editor, const EditorDocument& doc, HDC target) const {
     for (int y = bottom + step - 1; y < area.bottom; y += step) stroke(y);
     if (layout) layout->Release();
     SelectObject(dc, previous);
-    if (!target) ReleaseDC(editor, dc);
 }
 }

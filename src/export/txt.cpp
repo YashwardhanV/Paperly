@@ -12,6 +12,7 @@ void render(Book& book) {
         book.blocks(c.number,[&](const Block& b){
             if(b.question) out<<nl<<"Question "<<b.number<<". ";
             else if(b.number>1) out<<nl;
+            if(b.style.role==Role::task) out<<(b.style.done?"[x] ":"[ ] ");
             out<<b.text;
         });
     }

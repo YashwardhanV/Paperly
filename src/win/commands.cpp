@@ -13,6 +13,7 @@ constexpr Key plain(WORD key) { return {0, key}; }
 bool whenConflict(const CommandState& s) { return s.conflict; }
 bool whenNestable(const CommandState& s) { return s.canNest; }
 bool whenNested(const CommandState& s) { return s.canUnnest; }
+bool whenInTask(const CommandState& s) { return s.inTask; }
 bool whenInCode(const CommandState& s) { return s.inCode; }
 
 constexpr unsigned library = normalOnly;
@@ -167,6 +168,10 @@ constexpr CommandInfo table[] = {
      {ctrl(VK_OEM_PERIOD)}, modern, nullptr},
     {copyMarkdown, Menu::none, L"Copy as &Markdown", L"Copy as Markdown", L"md clipboard ai chat", {}, modern, nullptr},
     {copyCodeCommand, Menu::none, L"Copy code &block", L"Copy code block", L"clipboard snippet", {}, modern, whenInCode},
+    {checklistCommand, Menu::none, L"C&hecklist item", L"Format as checklist item", L"task todo to-do checkbox tick role", {}, modern,
+     nullptr},
+    {toggleTaskCommand, Menu::none, L"Mark &done or not done", L"Mark checklist item done or not done",
+     L"task todo to-do checkbox tick complete", {ctrlShift(VK_RETURN)}, modern, whenInTask},
     {dateCommand, Menu::none, L"Insert today's &date", L"Insert today's date", L"date today time stamp", {}, modern, nullptr},
 
     // chrome=new U4.

@@ -13,6 +13,7 @@ struct Surface {
     bool dark{}, contrast{}, substituted{};
     int zoom{100};
     COLORREF ink{}, paper{}, rule{}, code{}, highlight{};
+    COLORREF secondary{}, accent{}, onAccent{};     // Done tasks, and the box of a done task.
 
     void resolve(const Appearance& value, const Theme& theme);
     // Classic colours for a light, dark or high-contrast page.
@@ -20,6 +21,14 @@ struct Surface {
     void prepare(HWND editor) const;
     void project(HWND editor, const EditorDocument& document, std::size_t first, std::size_t last, bool fresh) const;
     void draw(HWND editor, const EditorDocument& document, HDC target = nullptr) const;
+    // The box beside a task's first line in client pixels, or nothing.
+    std::optional<RECT> taskBox(HWND editor, const EditorDocument& document, std::size_t block) const;
+    // The task whose box is at a client point.
+    std::optional<std::size_t> taskAt(HWND editor, const EditorDocument& document, POINT point) const;
+
+private:
+    void drawRules(HWND editor, const EditorDocument& document, HDC dc, RECT area) const;
+    void drawTasks(HWND editor, const EditorDocument& document, HDC dc, RECT area) const;
 };
 
 int topAnchor(HWND editor);

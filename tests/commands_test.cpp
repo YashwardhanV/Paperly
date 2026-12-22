@@ -247,8 +247,8 @@ void checkEnabled() {
 // U1 exit gate: every command the palette lists is findable by its own title,
 // ranked first, and the modern keys only add chords without changing classic ones.
 void checkPalette() {
-    const CommandState normal{false, true, true, true, true, true, true};
-    const CommandState quick{true, true, true, true, true, true, true};
+    const CommandState normal{false, true, true, true, true, true, true, true};
+    const CommandState quick{true, true, true, true, true, true, true, true};
     std::set<std::wstring> titles;
     std::size_t listed{};
     for (const auto& command : commandTable()) {
@@ -277,9 +277,10 @@ void checkPalette() {
     require(std::ranges::none_of(matchCommands(L"", quick), [](const CommandInfo* c) { return (c->flags & normalOnly) != 0; }),
             "Quick Note hides library commands");
     // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P, Ctrl+. (U3), Ctrl+, for Settings (U4) and
-    // Ctrl+Alt+Shift+V to paste plain text (U6), with no chord used twice.
+    // Ctrl+Alt+Shift+V to paste plain text and Ctrl+Shift+Enter to tick a task (U6), with no chord used twice.
     const auto modern = acceleratorKeys(true);
-    require(modern.size() == acceleratorKeys().size() + 5, "modern adds five keys");
+    require(modern.size() == acceleratorKeys().size() + 6, "modern adds six keys");
+    require(shortcutText(lookupCommand(toggleTaskCommand)->keys[0]) == L"Ctrl+Shift+Enter", "Mark done shortcut");
     require(shortcutText(lookupCommand(pastePlain)->keys[0]) == L"Ctrl+Alt+Shift+V", "Paste plain text shortcut");
     require(std::ranges::any_of(modern, [](const ACCEL& a) { return a.key == VK_OEM_COMMA && a.cmd == settingsCommand; }),
             "Ctrl+, opens Settings");
@@ -292,7 +293,7 @@ void checkPalette() {
     if (table) DestroyAcceleratorTable(table);
     require(!commandAvailable(*lookupCommand(copyCodeCommand), {false, false, false, false, true}),
             "Copy code block needs the caret in code");
-    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P, Ctrl+., Ctrl+, and Ctrl+Alt+Shift+V\n", listed);
+    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P, Ctrl+., Ctrl+,, Ctrl+Alt+Shift+V and Ctrl+Shift+Enter\n", listed);
 }
 
 int main() {

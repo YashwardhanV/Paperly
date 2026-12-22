@@ -872,6 +872,31 @@ void verifyWritingSurface(sqlite3* db) {
     const auto restored = restoreNote(db, saved.id, listRevisions(db, saved.id).front().id, "style-restore");
     require(restored.styles == note.styles && restored.appearance == note.appearance && restored.source == note.source &&
             restored.spans.size() == 1, "Revision restore lost formatting or source");
+
+    // Tasks (U6): 'task' with {"done":true}, through save, reopen, untick and version restore.
+    Note list{0, 0, "tasks", "milk\neggs\nplain", "milk", 0, 0};
+    list.styles = {{Role::task}, {Role::task, Alignment::end, 2, true}, {}};
+    const auto kept = saveNote(db, list, "tasks-1");
+    Note tasks;
+    require(loadNote(db, kept.id, tasks) && tasks.styles == list.styles, "Reopen lost a task or its state");
+    {
+        Statement stored(db, "SELECT group_concat(kind||attr_json,' ') FROM (SELECT * FROM blocks WHERE note_id=? ORDER BY sort_key)");
+        stored.bind(1, kept.id);
+        require(stored.next() && stored.string(0) == "task{} task{\"done\":true} paragraph{}", "Tasks are stored in another form");
+    }
+    const auto identities = tasks.blocks;
+    tasks.styles[0].done = true;
+    tasks.styles[1].done = false;
+    saveNote(db, tasks, "tasks-2");
+    require(loadNote(db, kept.id, tasks) && tasks.styles[0].done && !tasks.styles[1].done && tasks.styles[1].depth == 2 &&
+            tasks.blocks == identities, "Ticking a task lost its state or identity");
+    const auto back = restoreNote(db, kept.id, listRevisions(db, kept.id).front().id, "tasks-restore");
+    require(back.styles == list.styles && loadNote(db, kept.id, tasks) && tasks.styles == list.styles,
+            "Version restore lost the state of a task");
+    tasks.styles[2].done = true;
+    bool refused{};
+    try { saveNote(db, tasks, "tasks-3"); } catch (const StoreError&) { refused = true; }
+    require(refused, "A plain paragraph was saved as done");
 }
 
 void verifyLargeHistory() {

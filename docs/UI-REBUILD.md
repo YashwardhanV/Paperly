@@ -330,9 +330,9 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [ ] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste` and Copy for AI on `ui/u6-copy-for-ai`; the other seven features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste` Copy for AI on `ui/u6-copy-for-ai`, and checklists on `ui/u6-checklists`; the other six features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
-- The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. The gate stays open until checklists and links round-trip too.
+- The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. The gate stays open until links round-trip too.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
 - Paperly marks its own copies on the clipboard. Its Markdown always formats when pasted, even one word; its plain text and code never do.
 - Numbered lines keep their number as text, because there is no numbered list role. Tables, links, rules and `` `inline code` `` keep their characters. Headings 4–6 become Heading 3.
@@ -341,6 +341,10 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - The title goes in as `#` only with Copy for AI. Copy as Markdown leaves a typed title out, so its round trip stays exact.
 - Copy for AI names Inbox like any notebook. For a selection its line also names the note.
 - A row copies the last saved version of its note, without opening it.
+- `[x] ` also works and makes a done item. Checklist items nest, up to the same depth as lists.
+- The PDF box is drawn, because the packaged fonts have no matching pair of box characters. Text copied from the PDF does not say whether an item is done.
+- Exports show the box only; done items are not struck through there.
+- `chrome=classic` shows and ticks checklist items but has no command to make one.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

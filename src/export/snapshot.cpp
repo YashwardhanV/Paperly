@@ -96,7 +96,7 @@ void snapshot(sqlite3* reader,const fs::path& root,const Options& opt,std::atomi
             const auto units=fromUtf8(body);
             const int limit=offset+static_cast<int>(units.size());
             paragraph.bind(1,index); paragraph.bind(2,++seq); paragraph.bind(3,n.blocks[seq-1]);
-            paragraph.bind(4,static_cast<int>(style.role)); paragraph.bind(5,static_cast<int>(style.alignment));
+            paragraph.bind(4,roleCode(style)); paragraph.bind(5,static_cast<int>(style.alignment));
             paragraph.bind(6,style.depth); paragraph.bind(7,body);
             paragraph.next(); paragraph.reset();
             if(span!=n.spans.end() && span->start<limit) {

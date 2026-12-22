@@ -29,7 +29,7 @@ constexpr UINT zoomIn = 238, zoomOut = 239, zoomReset = 240, focusCommand = 241,
 constexpr UINT pasteCode = 243, sourceCommand = 244, moreCommand = 245;
 // chrome=new only (U1, U2): the palette, the find bar and the note list actions.
 constexpr UINT paletteCommand = 246, commandPalette = 247, closeFind = 248, matchCase = 249;
-constexpr UINT roleBase = 250, alignBase = 260, nestCommand = 264, unnestCommand = 265;
+constexpr UINT roleBase = 250, checklistCommand = 257, alignBase = 260, nestCommand = 264, unnestCommand = 265;
 constexpr UINT inkBase = 270, italicCommand = 280, boldCommand = 281, highlightCommand = 282;
 constexpr UINT motionBase = 290;
 // chrome=new U3: the format toolbar, paper styles, writing settings and the selection bubble.
@@ -40,7 +40,7 @@ constexpr UINT copyCodeCommand = 312, dateCommand = 313, toolbarOverflow = 314;
 // chrome=new U4: the Settings page and Note info.
 constexpr UINT settingsCommand = 315, noteInfoCommand = 316, exportShowCommand = 317, reviewCommand = 318;
 // chrome=new U6.
-constexpr UINT pastePlain = 319, copyForAi = 320;
+constexpr UINT pastePlain = 319, copyForAi = 320, toggleTaskCommand = 321;
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {
@@ -81,6 +81,7 @@ struct CommandState {
     bool quick{}, conflict{}, canNest{}, canUnnest{}, modern{};
     // U3: the caret is in a code block; text is selected.
     bool inCode{}, selection{};
+    bool inTask{};  // U6: the caret is in a checklist item.
 };
 
 struct CommandInfo {

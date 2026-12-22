@@ -45,7 +45,7 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
 - [ ] **U6 New features.** Nine features, each on its own branch.
   - [ ] Smart paste, on `ui/u6-smart-paste`. Built; evidence is in [progress](PROGRESS.md#ui-u6). Tick it after the desktop checks: paste a real answer copied from Claude and from ChatGPT, look at the toast in light, dark and high contrast, and hear Narrator read it.
   - [ ] Copy for AI, and Copy as Markdown in the note row menu, on `ui/u6-copy-for-ai`. Built. Tick it after the desktop checks: paste a copied note into Claude and ChatGPT, open the row menu by hand, and look at the bubble in dark.
-  - [ ] Checklists, with `[ ] ` and the slash menu.
+  - [ ] Checklists, with `[ ] ` and the slash menu, on `ui/u6-checklists`. Built. Tick it after the desktop checks: Narrator on an item and its box, high contrast, and an exported EPUB in a reader.
   - [ ] Note links and backlinks, with Link in the bubble and Link to note in the slash menu.
   - [ ] Pin and Today, with their sidebar rows and Ribbons.
   - [ ] Sort Inbox.

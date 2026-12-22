@@ -77,7 +77,7 @@ void checkRoundTrip(const EditorDocument& doc, const std::string& name) {
 void checkRandom() {
     // Built from pieces that Markdown reads, so nearly every paragraph needs care.
     const std::u16string_view pieces[]{u"a", u"b c", u" ", u"  ", u"*", u"**", u"***", u"_", u"__", u"=", u"==", u"`", u"``", u"```",
-        u"\\", u"#", u"# ", u"## ", u"- ", u"* ", u"> ", u">", u"1. ", u"[ ] ", u"\t", u"<em>", u"</em>", u"<strong>", u"</mark>", u"<", u":",
+        u"\\", u"#", u"# ", u"## ", u"- ", u"* ", u"> ", u">", u"1. ", u"[ ] ", u"[x]", u"- [ ] ", u"\t", u"<em>", u"</em>", u"<strong>", u"</mark>", u"<", u":",
         u"https://x.y/_a_", u"http://", u"://", u"snake_case", u"x==y", u".", u"(", u")", u"\u0939\u093F\u0902\u0926\u0940", u"\u4F60\u597D",
         u"\U0001F600", u"\u201Cq\u201D", u"int x = 1;", u"def f():", u"\u00A0"};
     std::mt19937 random(20261222);
@@ -89,8 +89,9 @@ void checkRandom() {
         for (int i = 0; i < count; ++i) {
             if (i) text += u'\n';
             for (int n = pick(6); n > 0; --n) text += pieces[pick(static_cast<int>(std::size(pieces)))];
-            BlockStyle style{static_cast<Role>(pick(7))};
-            if (style.role == Role::list) style.depth = pick(7);
+            BlockStyle style{static_cast<Role>(pick(8))};
+            if (nests(style.role)) style.depth = pick(7);
+            style.done = style.role == Role::task && pick(2);
             styles.push_back(style);
         }
         std::vector<InlineSpan> spans;
@@ -137,6 +138,11 @@ void checkForm() {
         {u"# not a heading", {{}}, {}, u"\\# not a heading"},
         {u"  - not a list", {{}}, {}, u"  \\- not a list"},
         {u"- in a list", {{Role::list}}, {}, u"- - in a list"},
+        {u"milk\neggs\n", {{Role::task}, {Role::task, Alignment::start, 1, true}, {Role::task}}, {}, u"- [ ] milk\n  - [x] eggs\n- [ ] "},
+        {u"[ ] in a list", {{Role::list}}, {}, u"- \\[ ] in a list"},
+        {u"[link](x)", {{Role::list}}, {}, u"- [link](x)"},
+        {u"- [x] typed", {{}}, {}, u"\\- [x] typed"},
+        {u"[x] in a task", {{Role::task}}, {}, u"- [ ] [x] in a task"},
         {u"a **b** c", {{}}, {}, u"a \\*\\*b\\*\\* c"},
         {u"half", {{}}, {{1, 3, SpanKind::emphasis, {}}}, u"h<em>al</em>f"},
         {u"H\n\nbody\n", {{Role::title}, {}, {}, {}}, {}, u"# H\n\nbody\n"},
@@ -187,6 +193,17 @@ void checkAnswer() {
     require(has(u"speed", SpanKind::emphasis) && has(u"Done", SpanKind::strong) && has(u"Done", SpanKind::emphasis), "italic, and both");
     require(f.spans.size() == 4, "only four marks: " + std::to_string(f.spans.size()));
     std::printf("Answer: headings, nested bullets, numbers, an indented fence and marks convert; the rest keeps its characters\n");
+}
+
+void checkTasks() {
+    // As chats and GitHub write them: capitals, "*", nesting, and a box with nothing after it.
+    const auto f = fromMarkdown(u"- [ ] one\n* [X] two\n    - [x] three **b**\n- [ ]\n- [y] no\n- [x]no\n1. [ ] step");
+    require(f.text == u"one\ntwo\nthree b\n\n[y] no\n[x]no\n1. [ ] step", "task text: " + narrow(f.text));
+    const BlockStyle open{Role::task}, done{Role::task, Alignment::start, 0, true}, item{Role::list};
+    require(f.styles == std::vector<BlockStyle>{open, done, {Role::task, Alignment::start, 1, true}, open, item, item, {}}, "task styles");
+    require(f.spans.size() == 1, "marks inside a task");
+    require(markdownStructure(u"- [ ] a\n- [x] b"), "tasks are structure");
+    std::printf("Tasks: open, done, nested and empty boxes convert; other brackets stay text\n");
 }
 
 void checkStructure() {
@@ -295,6 +312,7 @@ int main() {
     checkForm();
     checkAnswer();
     checkStructure();
+    checkTasks();
     checkPlaces();
     checkForAi();
     checkRandom();

@@ -10,6 +10,7 @@
 namespace paperly::publishing {
 namespace {
 constexpr double mm=72.0/25.4, side=18*mm, top=20*mm;
+constexpr double box=9;     // A task's box, in points.
 constexpr int perPage=24;
 using Layout=std::unique_ptr<PangoLayout,decltype(&g_object_unref)>;
 struct Pages {
@@ -89,13 +90,28 @@ struct Pages {
         label(s.title,side,23,9,width-side*2);
         label(std::to_string(page),width-side-36,height-36,9,36);
     }
+    // Drawn, because the packaged fonts have no matching pair of box characters.
+    void tick(double x,double at,bool done) {
+        cairo_save(cr);
+        cairo_set_line_width(cr,.8);
+        cairo_rectangle(cr,x,at,box,box);
+        cairo_stroke(cr);
+        if(done) {
+            cairo_set_line_width(cr,1.3);
+            cairo_move_to(cr,x+2,at+box*.52);
+            cairo_line_to(cr,x+box*.42,at+box-2.2);
+            cairo_line_to(cr,x+box-1.8,at+2.2);
+            cairo_stroke(cr);
+        }
+        cairo_restore(cr);
+    }
     void paragraph(const Block& b) {
         const auto role=b.style.role;
-        const bool code=role==Role::code, list=role==Role::list;
+        const bool code=role==Role::code, list=role==Role::list, task=role==Role::task;
         const bool heading=role>=Role::title && role<=Role::heading3;
         const double size=code?10:role==Role::title?21:role==Role::heading2?17:role==Role::heading3?14:11.5;
         const auto prefix=list?std::string("•  "):b.question?"Question "+std::to_string(b.number)+". ":"";
-        const double inset=list?b.style.depth*17:role==Role::quote?18:0;
+        const double inset=list?b.style.depth*17:task?b.style.depth*17+box+6:role==Role::quote?18:0;
         const auto room=width-side*2-2*inset;
         auto p=layout(prefix+b.text,size,room,heading,code,b.number);
         auto l=p.get();
@@ -144,8 +160,14 @@ struct Pages {
                     cairo_stroke(cr);
                     ink();
                 }
-                cairo_move_to(cr,side+inset+rect.x/double(PANGO_SCALE),y+base);
-                pango_cairo_show_layout_line(cr,pango_layout_iter_get_line_readonly(it));
+                const double left=side+inset+rect.x/double(PANGO_SCALE);
+                const auto run=pango_layout_iter_get_line_readonly(it);
+                if(task && !index) {
+                    const bool rtl=run->resolved_dir==PANGO_DIRECTION_RTL;
+                    tick(rtl?left+rect.width/double(PANGO_SCALE)+6:left-box-6,y+base-box+1,b.style.done);
+                }
+                cairo_move_to(cr,left,y+base);
+                pango_cairo_show_layout_line(cr,run);
             }
             y+=line;
             pango_layout_iter_next_line(it);

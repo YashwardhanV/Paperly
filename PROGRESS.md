@@ -3,7 +3,7 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 22 December 2026
 
-**Two of nine features are built: smart paste on `ui/u6-smart-paste` and Copy for AI on `ui/u6-copy-for-ai`, both in `chrome=new`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other seven features.**
+**Three of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai` and checklists on `ui/u6-checklists`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other six features.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -11,10 +11,14 @@
 - **Copy as Markdown** now escapes characters that would read as formatting, so a copied note pastes back the same.
 - **Copy for AI:** the note as Markdown under its title as `#`, with a line that names the notebook and source. A selection gets one line naming its note instead. It is in the palette, the selection bubble and the note row menu, which also gained Copy as Markdown.
 - **From a row,** both copy the last saved version. The note is not opened and nothing is written. Revision mode refuses both, so covered answers stay covered.
+- **Checklists:** `[ ] ` or the slash menu makes an item, and `[x] ` a done one. A click on the box or Ctrl+Shift+Enter toggles it in one undo step; a selection toggles together. Done items are struck through in the secondary ink. Items nest like lists. Enter starts an open item.
+- **Checklists in storage:** block kind `task` with `attr_json` `{"done":true}`, as planned, with no schema change. Revisions and export jobs use role 7 for an open item and 8 for a done one. A U5 build cannot open a note that has tasks.
+- **Checklists elsewhere:** Markdown `- [ ]` and `- [x]` both ways, `[ ]` and `[x]` in TXT, ☐ and ☑ in EPUB, a drawn box in PDF. Classic shows tasks and ticks them by the box, but cannot make them.
 
 ### U6 exit gate
 
-- **Round trip.** Open. `ui_markdown` exports and reads back 40,000 random notes with no difference, and pastes and undoes 40,000 more. In the app, 15 blocks and 3 marks came back identical in the library. Alignment and marks inside code have no Markdown form, and checklists and links are not built yet.
+- **Round trip.** Open. `ui_markdown` exports and reads back 40,000 random notes with no difference, and pastes and undoes 40,000 more. In the app, 15 blocks and 3 marks came back identical in the library. Alignment and marks inside code have no Markdown form. Tasks are now part of the random notes; links are not built yet.
+- **Checklist state.** Passed for checklists; links are open. `migration_test` covers save, reopen, identity and version restore, `library_test` a backup and restore, `shortcuts_test` undo and redo, and [`export_edges.py`](tests/export_edges.py) TXT and EPUB. [`export_pages.py`](tests/export_pages.py) finds the PDF boxes in all four presets; it is run by hand, not by `verify_x64.py`.
 - The other items belong to the features still to come.
 
 ### Other checks
@@ -23,7 +27,9 @@
 - **Paste in Release:** one answer p95 7.9 ms over 20 pastes (dispatch only, not paint); 69,959 characters took 1.02 s.
 - **Budgets in Release:** palette search p95 30.2 ms, note switch p95 46.0 ms, typing to paint p95 7.1 ms. Quick Note first paint had a median of 67.2 ms against 58.2 ms in classic.
 - **Against U5, run in turn:** palette search, note switch and capture paste were level. Capture paste had a p95 of 86.9 ms in the verification run, but 62.6 and 60.3 ms when repeated, against 61.2 and 61.8 for U5.
-- **Spikes in that run.** Palette search had a p95 of 81.4 ms with one search at 1,655 ms, typing had one paint at 281 ms, and Quick Note's slowest start took 175 ms. The palette and Quick Note benchmarks were [repeated](out/ui-u6-evidence/copy-repeat) twice, in turn with the smart paste build: palette p95 was 32.5 and 33.8 ms against 32.6 and 35.0, and Quick Note medians were level. Single slow starts of 110 to 159 ms came up in both builds. The typing spike was not repeated.
+- **Checklists ([Debug log](out/ui-u6-tasks-gcc-debug/evidence/results.log), [Release log](out/ui-u6-tasks-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-tasks` passed in both. [`tests/ui_tasks.py`](tests/ui_tasks.py) covers typing, the keyboard, the box, a selection, the slash menu, a restart, revision, classic, and the painted box in light and dark. In Release: palette search p95 32.4 ms, typing to paint p95 6.5 ms, 100 capture cycles at p95 paste 57.5 ms.
+- **Note switch in that run** had a p95 of 90.7 ms, within the 180 ms budget but above the 50.1 ms of Copy for AI, so it was [repeated](out/ui-u6-evidence/tasks-repeat) in turn with that build. From the build folders, the typical p95 of eight runs was 51.0 ms against 45.2, higher in all eight pairs. From fresh copies of the same two programs it was 45.1 against 47.5, and lower in seven of eight pairs, though one checklist run was slow throughout (median 51.8 ms) and pulls its pooled p95 to 54.8 against 48.3. No slowdown was tied to the code, but the difference between folders was not explained. Typing was level; one paint of 343 ms came up in the checklist build and one of 82 ms in the other.
+- **Spikes in the Copy for AI run.** Palette search had a p95 of 81.4 ms with one search at 1,655 ms, typing had one paint at 281 ms, and Quick Note's slowest start took 175 ms. The palette and Quick Note benchmarks were [repeated](out/ui-u6-evidence/copy-repeat) twice, in turn with the smart paste build: palette p95 was 32.5 and 33.8 ms against 32.6 and 35.0, and Quick Note medians were level. Single slow starts of 110 to 159 ms came up in both builds. The typing spike was not repeated.
 - **Against Phase 8 ([paired run](out/ui-u6-evidence/paired/comparison.json), classic chrome, 30 samples each):** medians within 2.4 ms. The p95 was hotkey 9.5 against 11.3, note switch 26.5 against 20.4 and broad search 28.8 against 20.5; all are within budget. The normal-start p95 of 1,701 ms is the one-time v6 upgrade, as in U5.
 
 - **Copy for AI ([Debug log](out/ui-u6-copy-gcc-debug/evidence/results.log), [Release log](out/ui-u6-copy-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6-copy` passed in both. [`tests/ui_copy.py`](tests/ui_copy.py) covers a row, unsaved text, a selection, the bubble, an empty note and revision. In Release: note switch p95 50.1 ms, typing to paint p95 7.6 ms, 100 capture cycles at p95 paste 59.8 ms.
@@ -37,6 +43,8 @@
 
 - An answer copied from Claude or ChatGPT. The tests use text written in that form.
 - Copy for AI pasted into Claude or ChatGPT, the row menu opened by hand, and the bubble in dark.
+- Narrator on a checklist. The box is painted, so its state is spoken only when it changes.
+- Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
 - How the toast looks in light, dark and high contrast, and Narrator reading it.
 - 150 % and 200 % scaling.
 

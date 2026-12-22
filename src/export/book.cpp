@@ -77,10 +77,10 @@ void Book::blocks(int chapter,const std::function<void(const Block&)>& emit) {
     };
     while(b.next()) {
         check(chapter);
-        require(b.number(0)>0 && b.number(0)<=50000 && b.number(1)>=0 && b.number(1)<=6 &&
+        require(b.number(0)>0 && b.number(0)<=50000 && b.number(1)>=0 && b.number(1)<=lastRoleCode &&
                 b.number(2)>=0 && b.number(2)<=3 && b.number(3)>=0 && b.number(3)<=6);
-        Block bl{static_cast<int>(b.number(0)),{static_cast<Role>(b.number(1)),static_cast<Alignment>(b.number(2)),
-                 static_cast<int>(b.number(3))},b.string(4),{}};
+        Block bl{static_cast<int>(b.number(0)),styleFrom(static_cast<int>(b.number(1)),static_cast<Alignment>(b.number(2)),
+                 static_cast<int>(b.number(3))),b.string(4),{}};
         while(span && spans.number(0)==bl.number) {
             require(spans.number(1)>=0 && spans.number(2)>spans.number(1) &&
                     spans.number(2)<=static_cast<int64_t>(bl.text.size()) && spans.number(3)>=0 && spans.number(3)<=3);

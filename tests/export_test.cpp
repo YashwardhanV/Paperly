@@ -13,6 +13,7 @@ void verify(const fs::path& base) {
     a.annotations={{1+2,true,"Question"},{-1,true,"Detached",u"context"}};
     a=store.save(a,"save-one");
     Note b{0,0,"second","Two","B"};
+    b.styles={{Role::task,Alignment::start,1,true}};
     b=store.save(b,"save-two");
     auto c=store.save(Note{0,0,"third","Three","C"},"save-three");
     store.trash(c.id,true);
@@ -36,8 +37,8 @@ void verify(const fs::path& base) {
     Statement titles(db.get(),"SELECT title,rev FROM chapters ORDER BY seq");
     require(titles.next() && titles.string(0)=="A" && titles.number(1)==a.revision);
     require(titles.next() && titles.string(0)=="B" && titles.number(1)==b.revision && !titles.next());
-    Statement text(db.get(),"SELECT body FROM paragraphs WHERE chapter=2");
-    require(text.next() && text.string(0)=="Two");
+    Statement text(db.get(),"SELECT body,role,depth FROM paragraphs WHERE chapter=2");
+    require(text.next() && text.string(0)=="Two" && text.number(1)==lastRoleCode && text.number(2)==1);
     Statement span(db.get(),"SELECT start,stop FROM runs");
     require(span.next() && span.number(0)==5 && span.number(1)==9);
     const auto dest=base/"previous.txt", source=base/"result";

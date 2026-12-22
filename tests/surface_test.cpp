@@ -200,6 +200,64 @@ void verify(HWND editor) {
     DeleteObject(bitmap);
     DeleteDC(dc);
 }
+
+void tasks(HWND editor) {
+    Surface surface;
+    surface.resolve({Face::reading, Ink::automatic, false, true}, false, false);
+    EditorDocument doc;
+    std::u16string body = u"open\ndone\nnested\nplain\ncentred\n\u05E9\u05DC\u05D5\u05DD";
+    doc.reset(body, {}, {}, {{Role::task}, {Role::task, Alignment::start, 0, true}, {Role::task, Alignment::start, 2}, {},
+                             {Role::task, Alignment::center}, {Role::task}});
+    surface.prepare(editor);
+    SetWindowTextW(editor, editorLines({body.begin(), body.end()}).c_str());
+    surface.project(editor, doc, 0, SIZE_MAX, true);
+    const auto open = at(editor, 1), done = at(editor, 6);
+    require(!(open.dwEffects & CFE_STRIKEOUT) && open.crTextColor == surface.ink, "An open task looks done");
+    require((done.dwEffects & CFE_STRIKEOUT) && done.crTextColor == surface.secondary, "A done task is not struck through");
+    const auto screen = GetDC(nullptr);
+    const auto dc = CreateCompatibleDC(screen);
+    const auto bitmap = CreateCompatibleBitmap(screen, 460, 1000);
+    ReleaseDC(nullptr, screen);
+    const auto old = SelectObject(dc, bitmap);
+    for (const int zoom : {100, 150, 200}) {
+        surface.zoom = zoom;
+        SendMessageW(editor, EM_SETZOOM, zoom, 100);
+        restoreAnchor(editor, 0);
+        PatBlt(dc, 0, 0, 460, 1000, WHITENESS);
+        surface.draw(editor, doc, dc);
+        for (std::size_t i = 0; i < doc.styles().size(); ++i) {
+            const auto box = surface.taskBox(editor, doc, i);
+            require(box.has_value() == (i != 3), "Only tasks have a box");
+            if (!box) continue;
+            const int size = box->right - box->left;
+            POINTL text{}, below{};
+            SendMessageW(editor, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&text), doc.start(i));
+            if (i + 1 < doc.styles().size()) SendMessageW(editor, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&below), doc.start(i + 1));
+            require(box->left >= 0 && (i == 5 || box->right < text.x) && box->top >= text.y && (!below.y || box->bottom <= below.y),
+                    "A box is not beside its line");
+            // The middle of the left part is filled only when done; the tick is further right.
+            const auto inside = GetPixel(dc, box->left + size / 6 + 1, box->top + size / 4);
+            require(inside == (i == 1 ? surface.accent : surface.paper), "A box has the wrong state");
+            const POINT middle{box->left + size / 2, box->top + size / 2};
+            require(surface.taskAt(editor, doc, middle) == i, "A click on a box missed it");
+            if (i != 5) require(!surface.taskAt(editor, doc, {text.x + 1, middle.y}), "A click on the text ticked a box");
+        }
+    }
+    surface.zoom = 100;
+    SendMessageW(editor, EM_SETZOOM, 100, 100);
+    doc.toggleDone({6, 6}, {6, 6});
+    surface.project(editor, doc, 1, 1, false);
+    require(!(at(editor, 6).dwEffects & CFE_STRIKEOUT) && at(editor, 6).crTextColor == surface.ink, "Unticking left the line struck through");
+    surface.resolve({}, false, true);
+    surface.draw(editor, doc, dc);
+    const auto box = *surface.taskBox(editor, doc, 0);
+    bool edge{};
+    for (int x = box.left; x < box.right; ++x) edge |= GetPixel(dc, x, box.top + (box.bottom - box.top) / 2) != surface.paper;
+    require(edge, "High contrast has no box");
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
 }
 
 int main() {
@@ -213,6 +271,7 @@ int main() {
         require(editor != nullptr, "Could not create Rich Edit");
         checkLibraryPaths();
         verify(editor);
+        tasks(editor);
         proofs(editor, environment(L"PAPERLY_PROOF_DIRECTORY"));
         checkName(editor);
     } catch (const std::exception& error) {

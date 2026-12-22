@@ -33,6 +33,9 @@ def create_fixture(path, letter, dark):
                           (6,0,"x"*2400),(2,0,"Next heading"),(0,0,"Body text. "*95)]
                 db.execute("INSERT INTO questions VALUES(1,2,2,'Which example?')")
                 db.execute("INSERT INTO runs VALUES(1,2,0,9,2)")
+            if n==2:
+                lines += [(7,0,"Open task that is long enough to wrap onto a second line. "*3),
+                          (8,1,"Done task"),(7,0,"שלום עולם")]
             for seq, (role,depth,body) in enumerate(lines,1):
                 db.execute("INSERT INTO paragraphs VALUES(?,?,?,?,0,?,?)",(n,seq,seq,role,depth,body))
 
@@ -56,13 +59,24 @@ def verify(exe,output,letter,dark):
         assert 'return values[index];' in text and 'Which example?' in text
         assert ''.join(text.split()).count("x"*2400)==1
         assert other[2].get_textpage().search("return values[index];").get_next()
+        # Tasks have a drawn box: open, done and nested, and on the right of right-to-left text.
+        sheet=doc[toc[1][2]-1]
+        boxes=sorted((d["rect"] for d in sheet.get_drawings()
+                      if abs(d["rect"].width-9)<.5 and abs(d["rect"].height-9)<.5),key=lambda r:r.y0)
+        assert len(boxes)==3 and abs(boxes[1].x0-boxes[0].x0-17)<.5, boxes
+        for box, word in zip(boxes,("Open","Done","שלום")):
+            hit=min((w for w in sheet.get_text("words") if w[1]<=box.y1 and w[3]>=box.y0),
+                    key=lambda w:min(abs(w[0]-box.x1),abs(box.x0-w[2])))
+            assert min(abs(hit[0]-box.x1),abs(box.x0-hit[2]))<9, (word,hit,box)
+        assert boxes[2].x0>sheet.rect.width/2
         for p in body:
             assert all(word[0]>=48 and word[2]<p.rect.width-45 for word in p.get_text("words"))
         name=("letter" if letter else "a4")+("-dark" if dark else "-light")
         pixmap=body[0].get_pixmap()
         assert (pixmap.pixel(2,2)[0]<50)==bool(dark)
         pixmap.save(str(output/(name+".png")))
-        print(name, len(doc), "pages, 26 chapter destinations, nested lists and 2400-character code passed")
+        sheet.get_pixmap(dpi=110).save(str(output/(name+"-tasks.png")))
+        print(name, len(doc), "pages, 26 chapter destinations, nested lists, tasks and 2400-character code passed")
 
 
 if __name__=="__main__":

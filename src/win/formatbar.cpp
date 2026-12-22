@@ -45,6 +45,7 @@ const wchar_t* roleName(Role role) {
     case Role::list: return L"List";
     case Role::quote: return L"Quote";
     case Role::code: return L"Code";
+    case Role::task: return L"Checklist";
     }
     return L"Paragraph";
 }

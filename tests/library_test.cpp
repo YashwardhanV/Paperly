@@ -91,13 +91,19 @@ void navigation(const fs::path& path) {
     store.organize(second.id,{Mutation::move,travel});
     store.organize(0,{Mutation::remove,travel});
     check(store.load(second.id)->notebook == 1,"transfer book");
+    Note tasks{0,0,"tasks","milk\neggs","milk"};
+    tasks.styles = {{Role::task},{Role::task,Alignment::start,0,true}};
+    tasks = store.save(tasks,"tasks");
     store.backup(path/"test.db");
+    tasks.styles[1].done = false;
+    store.save(tasks,"untick");
     store.emptyTrash();
     check(browse(path,{-1,"Java"}).hits.empty(),"purge index");
     Store::restore(path,path/"test.db");
     Store copy(path);
     copy.trash(live.id,false);
     check(copy.load(live.id)->annotations == live.annotations && browse(path,{0,"Java"}).hits.size() == 1,"backup restore");
+    check(copy.load(tasks.id)->styles.at(1).done && !copy.load(tasks.id)->styles.at(0).done,"task state in a backup");
 }
 
 void paging(const fs::path& path) {

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <utility>
 
 namespace paperly::publishing {
 namespace {
@@ -402,15 +403,18 @@ std::wstring showText(HWND view,const fs::path& root,const Options& options,int 
         while(rows.next()) {
             auto str=rows.string(4);
             if(text.size()>32000 || styles.size()>=400) {clipped=true; break;}
-            auto role=static_cast<Role>(rows.number(1));
+            auto style=styleFrom(static_cast<int>(rows.number(1)),static_cast<Alignment>(rows.number(2)),
+                                 static_cast<int>(rows.number(3)));
             if(styles.empty()) {
-                if(isHeadingText(role,str,chapterTitle)) role=Role::title;
+                if(isHeadingText(style.role,str,chapterTitle)) style.role=Role::title;
                 else {
                     text=chapterTitle.empty()?L"Untitled":fromUtf8(chapterTitle);
                     styles.push_back({Role::title});
                 }
             }
             if(!styles.empty()) text+=L'\n';
+            // The preview shows the box as the EPUB does, so its text is not struck through.
+            if(style.role==Role::task) text+=std::exchange(style.done,false)?L"\u2611 ":L"\u2610 ";
             const int offset=static_cast<int>(text.size());
             auto body=fromUtf8(str);
             if(body.size()>32000) {
@@ -419,8 +423,7 @@ std::wstring showText(HWND view,const fs::path& root,const Options& options,int 
                 clipped=true;
             }
             text+=body;
-            styles.push_back({role,static_cast<Alignment>(rows.number(2)),
-                              static_cast<int>(rows.number(3))});
+            styles.push_back(style);
             runs.bind(1,chapter+1); runs.bind(2,rows.number(0));
             while(!clipped && runs.next()) {
                 auto at=[&](int col){return offset+static_cast<int>(fromUtf8(std::string_view(str).substr(0,runs.number(col))).size());};

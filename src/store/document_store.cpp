@@ -16,13 +16,16 @@ using sql::Statement;
 
 constexpr std::int64_t blockSpacing = 1024;
 
-constexpr std::array<std::string_view, 7> roles{"paragraph","heading1","heading2","heading3","list","quote","code"};
+constexpr std::array<std::string_view, 8> roles{"paragraph","heading1","heading2","heading3","list","quote","code","task"};
 constexpr std::array<std::string_view, 4> alignments{"start","center","end","justify"};
+
+const std::string doneAttribute = R"({"done":true})";
 
 void checkStyle(BlockStyle style) {
     if (static_cast<std::size_t>(style.role) >= roles.size() ||
         static_cast<std::size_t>(style.alignment) >= alignments.size() ||
-        style.depth < 0 || style.depth > 6 || (style.depth && style.role != Role::list))
+        style.depth < 0 || style.depth > 6 || (style.depth && !nests(style.role)) ||
+        (style.done && style.role != Role::task))
         throw StoreError(StoreProblem::invalid);
 }
 
@@ -102,13 +105,16 @@ std::vector<Paragraph> splitBody(const std::string& body) {
 }
 
 std::vector<Paragraph> readBlocks(sqlite3* db, NoteId id) {
-    Statement read(db, "SELECT id,sort_key,text_utf8,kind,align,depth FROM blocks WHERE note_id=? ORDER BY sort_key,id");
-    read.bind(1, id);
+    Statement read(db, "SELECT id,sort_key,text_utf8,kind,align,depth,kind='task' AND attr_json=? "
+                       "FROM blocks WHERE note_id=? ORDER BY sort_key,id");
+    read.bind(1, doneAttribute);
+    read.bind(2, id);
     std::vector<Paragraph> blocks;
     while (read.next()) {
         const auto role = std::ranges::find(roles, read.string(3)) - roles.begin();
         const auto align = std::ranges::find(alignments, read.string(4)) - alignments.begin();
-        BlockStyle style{static_cast<Role>(role), static_cast<Alignment>(align), static_cast<int>(read.number(5))};
+        BlockStyle style{static_cast<Role>(role), static_cast<Alignment>(align), static_cast<int>(read.number(5)),
+                         read.number(6) != 0};
         checkStyle(style);
         blocks.push_back({read.number(0), read.number(1), read.string(2), 0, style});
     }
@@ -519,7 +525,7 @@ void saveDocument(sqlite3* db, Note& note) {
         }
     }
 
-    Statement style(db, "UPDATE blocks SET kind=?,align=?,depth=? WHERE id=?");
+    Statement style(db, "UPDATE blocks SET kind=?,align=?,depth=?,attr_json=? WHERE id=?");
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         const auto prior = inherited[i] == previous.size() ? BlockStyle{} : previous[inherited[i]].style;
         const auto next = note.styles.size() == blocks.size() ? note.styles[i] : prior;
@@ -528,7 +534,8 @@ void saveDocument(sqlite3* db, Note& note) {
         style.bind(1, std::string(roles[static_cast<std::size_t>(next.role)]));
         style.bind(2, std::string(alignments[static_cast<std::size_t>(next.alignment)]));
         style.bind(3, next.depth);
-        style.bind(4, blocks[i].id);
+        style.bind(4, next.done ? doneAttribute : std::string("{}"));
+        style.bind(5, blocks[i].id);
         style.next();
         style.reset();
     }

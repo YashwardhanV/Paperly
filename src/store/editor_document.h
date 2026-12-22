@@ -26,6 +26,8 @@ struct Shortcut {
     std::optional<Role> role{};
     // Marks the text between the first and the last cut.
     std::optional<SpanKind> kind{};
+    // For a task: already done.
+    bool done{};
 };
 
 // Text with its formatting: one style per line, and spans at offsets in text.
@@ -48,6 +50,9 @@ public:
                  std::optional<Role> role = {}, unsigned inlineMask = 0);
     bool format(TextRange selection, BlockStyle value, bool setRole, bool setAlignment, int nest = 0);
     bool toggle(TextRange selection, SpanKind kind);
+    // Marks the tasks in range done, or not done when they all are. selection is what undo
+    // brings back: a click on a box leaves the caret where it was. False without a task.
+    bool toggleDone(TextRange range, TextRange selection);
     bool marked(TextRange range, SpanKind kind) const;
     bool indentCode(TextRange selection, bool outdent, TextRange& result);
     // Applies a typed shortcut as one undo step: undo restores the typed characters with the
@@ -99,7 +104,8 @@ private:
         std::size_t bytes() const;
     };
 
-    void formatHistory(TextRange selection);
+    void formatHistory(TextRange selection) { formatHistory(selection, selection); }
+    void formatHistory(TextRange range, TextRange selection);
     void discardRedo();
     void moveShift(std::size_t boundary);
     Change apply(TextRange range, const std::u16string& text, TextRange selection,

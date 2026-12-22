@@ -74,7 +74,7 @@ h1,h2,h3{line-height:1.25;break-after:avoid} h1{font-size:1.6em}h2{font-size:1.3
 p,li,aside,blockquote{white-space:pre-wrap;margin-block:.4em}
 aside,blockquote{margin-inline:1em;border-inline-start:.15em solid;padding-inline-start:.7em}
 pre,code{font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;tab-size:4}
-ul{padding-inline-start:1.4em}.a1{text-align:center}.a2{text-align:end}.a3{text-align:justify}
+ul{padding-inline-start:1.4em}li.task{list-style-type:none}.a1{text-align:center}.a2{text-align:end}.a3{text-align:justify}
 @media(max-width:30em){body{margin:2%}ul{padding-inline-start:1em}blockquote{margin-inline:.5em}})";
 }
 
@@ -123,12 +123,15 @@ void render(Book& book) {
         book.chapterBlocks(chapter,chapter.title,[&](const Block& b){
             if(body.size()>=256*1024) flush();
             auto content=inlineText(b);
-            std::string attributes=" dir=\"auto\" class=\"a"+std::to_string(static_cast<int>(b.style.alignment))+"\"";
+            std::string attributes=" dir=\"auto\" class=\"a"+std::to_string(static_cast<int>(b.style.alignment))+
+                (b.style.role==Role::task?" task\"":"\"");
             if(first) {
                 attributes+=" id=\""+id+"\"";
                 first=false;
             }
-            if(b.style.role==Role::list) {
+            if(nests(b.style.role)) {
+                // U+2611 and U+2610: a ticked and an empty box.
+                if(b.style.role==Role::task) content=(b.style.done?"\xE2\x98\x91 ":"\xE2\x98\x90 ")+content;
                 int level=b.style.depth+1;
                 close(level);
                 if(depth==level) body+="</li><li"+attributes+">";

@@ -83,6 +83,20 @@ void checkBlockShortcuts() {
                 "redo reapplies '" + name + "'");
         require(doc.undo(selection) && doc.undo(selection) && doc.text() == u"Before\n", "undo the typed prefix itself");
     }
+    // Tasks. The box can follow "- ", which has already made a list item by then.
+    for (const auto* prefix : {u"[ ] ", u"[x] ", u"[X] ", u"- [ ] ", u"* [x] "}) {
+        const std::u16string typed = prefix;
+        const bool ticked = typed.find(u'x') != typed.npos || typed.find(u'X') != typed.npos;
+        const auto name = narrow(typed);
+        EditorDocument tasks;
+        tasks.reset(u"Before\n");
+        const int at = type(tasks, 7, typed);
+        require(tasks.text() == u"Before\n" && at == 7 && tasks.styles()[1] == BlockStyle{Role::task, Alignment::start, 0, ticked},
+                "'" + name + "' makes a task");
+        TextRange selection{at, at};
+        require(tasks.undo(selection) && tasks.text() == u"Before\n" + typed.substr(typed.find(u'[')) &&
+                roleAt(tasks, 7) == (typed[0] == u'[' ? Role::paragraph : Role::list), "one undo restores '" + name + "'");
+    }
     // Only at the start of a plain paragraph.
     EditorDocument doc;
     doc.reset();
@@ -92,6 +106,37 @@ void checkBlockShortcuts() {
     type(doc, 0, u"- ");
     require(doc.text() == u"- x" && roleAt(doc, 0) == Role::heading2, "headings do not take list prefixes");
     std::printf("Block shortcuts: 6 prefixes convert, undo restores the characters, redo reapplies\n");
+}
+
+void checkTasks() {
+    const BlockStyle open{Role::task}, done{Role::task, Alignment::start, 0, true};
+    using Styles = std::vector<BlockStyle>;
+    EditorDocument doc;
+    doc.reset(u"milk\neggs\nnote", {}, {{0, 4, SpanKind::strong, {}}}, {open, done, {}});
+    // Clicking a box: only its item changes, and undo leaves the caret where it was.
+    TextRange selection{12, 13};
+    require(doc.toggleDone({0, 0}, selection) && doc.styles() == Styles{done, done, {}} && doc.spans().size() == 1, "tick one");
+    TextRange caret{};
+    require(doc.undo(caret) && doc.styles() == Styles{open, done, {}} && caret.start == 12 && caret.end == 13, "undo a tick");
+    require(!doc.undo(caret) && doc.redo(caret) && doc.styles() == Styles{done, done, {}} && doc.undo(caret), "one step, and redo");
+    // A selection: all done, then all not done.
+    require(doc.toggleDone({0, 14}, {0, 14}) && doc.styles() == Styles{done, done, {}}, "tick a mixed selection");
+    require(doc.toggleDone({0, 14}, {0, 14}) && doc.styles() == Styles{open, open, {}}, "untick when all are done");
+    require(!doc.toggleDone({11, 11}, {11, 11}) && doc.undo(caret) && doc.undo(caret) && !doc.undo(caret), "no task, no undo step");
+    // Enter: a new item is open. At the start of a done item its text and tick move down together.
+    require(doc.replace({9, 9}, u"\n", {9, 9}) && doc.styles() == Styles{open, done, open, {}}, "Enter after a done item");
+    require(doc.undo(caret) && doc.styles() == Styles{open, done, {}}, "undo Enter");
+    require(doc.replace({5, 5}, u"\n", {5, 5}) && doc.text() == u"milk\n\neggs\nnote" && doc.styles() == Styles{open, open, done, {}},
+            "Enter before a done item");
+    require(doc.undo(caret) && doc.styles() == Styles{open, done, {}} && doc.redo(caret) &&
+            doc.styles() == Styles{open, open, done, {}} && doc.undo(caret), "undo and redo Enter before a done item");
+    require(doc.replace({7, 7}, u"\n", {7, 7}) && doc.styles() == Styles{open, done, open, {}} && doc.undo(caret), "Enter inside");
+    // Other roles are never done, and a task keeps its state when it is made a task again.
+    require(!doc.format({5, 5}, {Role::task}, true, false), "already a task");
+    require(doc.format({5, 5}, {}, false, false, 2) && doc.styles()[1].depth == 2 && doc.styles()[1].done, "tasks nest");
+    require(doc.format({5, 5}, {Role::list}, true, false) && doc.styles()[1] == BlockStyle{Role::list, Alignment::start, 2}, "to a list");
+    require(doc.format({5, 5}, {Role::task}, true, false) && doc.styles()[1] == BlockStyle{Role::task, Alignment::start, 2}, "and back");
+    std::printf("Tasks: one undo step a tick, new items open, nesting kept between lists and tasks\n");
 }
 
 void checkInline() {
@@ -250,6 +295,7 @@ void checkMarkdown() {
 int main() {
     checkBlockShortcuts();
     checkInline();
+    checkTasks();
     checkCodeAndFence();
     checkPreserved();
     checkHistoryLimits();

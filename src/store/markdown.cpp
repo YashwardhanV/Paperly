@@ -257,6 +257,7 @@ struct Prefix {
     Role role{};
     std::size_t length{};     // Characters that ask for the role, indentation included.
     std::size_t indent{};     // Characters before a list item.
+    bool done{};
 };
 
 Prefix prefix(std::u16string_view line) {
@@ -268,8 +269,13 @@ Prefix prefix(std::u16string_view line) {
         return {};
     }
     const auto indent = indentLength(line);
-    if (indent + 1 < line.size() && (line[indent] == u'-' || line[indent] == u'*') && line[indent + 1] == u' ')
+    if (indent + 1 < line.size() && (line[indent] == u'-' || line[indent] == u'*') && line[indent + 1] == u' ') {
+        const auto item = line.substr(indent + 2);
+        const bool done = item.starts_with(u"[x]") || item.starts_with(u"[X]");
+        if ((done || item.starts_with(u"[ ]")) && (item.size() == 3 || item[3] == u' '))
+            return {Role::task, indent + 2 + std::min<std::size_t>(4, item.size()), indent, done};
         return {Role::list, indent + 2, indent};
+    }
     return {};
 }
 
@@ -372,6 +378,7 @@ std::u16string rolePrefix(BlockStyle style) {
     case Role::heading2: return u"## ";
     case Role::heading3: return u"### ";
     case Role::list: return std::u16string(2 * static_cast<std::size_t>(style.depth), u' ') + u"- ";
+    case Role::task: return std::u16string(2 * static_cast<std::size_t>(style.depth), u' ') + (style.done ? u"- [x] " : u"- [ ] ");
     case Role::quote: return u"> ";
     default: return {};
     }
@@ -382,6 +389,7 @@ std::u16string inlineMarkdown(std::u16string_view text, const std::vector<Inline
     const auto before = rolePrefix(style);
     const auto exact = [&](const std::u16string& line) {
         if (style.role == Role::paragraph && (prefix(line).role != Role::paragraph || fenceStart(line))) return false;
+        if (style.role == Role::list && prefix(line).role != Role::list) return false;
         const auto rich = inlineText(std::u16string_view(line).substr(before.size()));
         return rich.text == text && same(rich.spans, marks);
     };
@@ -390,6 +398,8 @@ std::u16string inlineMarkdown(std::u16string_view text, const std::vector<Inline
     const auto protect = [&](std::u16string value) {
         // A plain paragraph that starts like a heading, a list item or a quote.
         if (style.role == Role::paragraph && prefix(value).role != Role::paragraph) value.insert(indentLength(value), 1, u'\\');
+        // A list item whose text starts like a task's box.
+        if (style.role == Role::list && prefix(before + value).role != Role::list) value.insert(0, 1, u'\\');
         return before + value;
     };
     line = protect(withMarkers(text, marks, true));
@@ -571,13 +581,15 @@ Formatted fromMarkdown(std::u16string_view text, bool own) {
         if ((fence = fenceStart(line))) return;
         const auto found = prefix(line);
         BlockStyle style{found.role};
+        style.done = found.done;
+        const bool item = nests(found.role);
         const auto indent = indentLength(line);
         const int column = columns(line.substr(0, indent));
         const auto number = numbered(line.substr(indent));
-        if (found.role == Role::list && own) style.depth = std::min(static_cast<int>(found.indent / 2), maxDepth);
-        else if (found.role == Role::list || number) {
+        if (item && own) style.depth = std::min(static_cast<int>(found.indent / 2), maxDepth);
+        else if (item || number) {
             while (!parents.empty() && column < parents.back()) parents.pop_back();
-            style.depth = found.role == Role::list ? std::min(static_cast<int>(parents.size()), maxDepth) : 0;
+            style.depth = item ? std::min(static_cast<int>(parents.size()), maxDepth) : 0;
             // Two spaces nest under "- ", and so do two under "1. ", as chat answers often write it.
             parents.push_back(column + 2);
         } else if (indent < line.size() && !indent) parents.clear();

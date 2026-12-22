@@ -118,6 +118,10 @@ EditorDocument::Change EditorDocument::apply(TextRange range, const std::u16stri
                    {blocks_.begin() + first + 1, blocks_.begin() + last + 1}, spans_,
                    {styles_.begin() + first, styles_.begin() + last + 1}, false, annotations_};
 
+    // Enter at the start of a done task pushes its text down, and the done state goes with it.
+    const bool doneMoves = first == last && styles_[first].done && range.start == start(first) &&
+                           range.end < start(first + 1) - (first + 1 < blocks_.size() ? 1 : 0);
+
     std::vector<int> newStarts;
     for (std::size_t i = 0; i < inserted.size(); ++i) {
         if (inserted[i] == u'\n') newStarts.push_back(range.start + static_cast<int>(i + 1));
@@ -157,9 +161,11 @@ EditorDocument::Change EditorDocument::apply(TextRange range, const std::u16stri
     starts_.insert(starts_.begin() + first + 1, newStarts.begin(), newStarts.end());
     blocks_.erase(blocks_.begin() + first + 1, blocks_.begin() + last + 1);
     blocks_.insert(blocks_.begin() + first + 1, newIds.begin(), newIds.end());
-    const auto inherited = styles_[first];
+    auto inherited = styles_[first];
+    inherited.done = false;     // A new item starts unticked.
     styles_.erase(styles_.begin() + first + 1, styles_.begin() + last + 1);
     styles_.insert(styles_.begin() + first + 1, newIds.size(), inherited);
+    if (doneMoves && !newIds.empty()) std::swap(styles_[first].done, styles_[first + newIds.size()].done);
     spans_ = std::move(newSpans);
     annotations_ = std::move(revised);
     return inverse;
@@ -188,11 +194,11 @@ void EditorDocument::discardRedo() {
     redo_.clear();
 }
 
-void EditorDocument::formatHistory(TextRange selection) {
+void EditorDocument::formatHistory(TextRange range, TextRange selection) {
     breakTyping();
     discardRedo();
-    retain(undo_, {selection, selection, {}, {}, spans_,
-                   {styles_.begin() + blockAt(selection.start), styles_.begin() + lastSelected(selection) + 1}, true, annotations_});
+    retain(undo_, {range, selection, {}, {}, spans_,
+                   {styles_.begin() + blockAt(range.start), styles_.begin() + lastSelected(range) + 1}, true, annotations_});
 }
 
 void EditorDocument::annotate(TextRange selection, std::size_t index, std::optional<Annotation> value) {
@@ -227,10 +233,11 @@ bool EditorDocument::format(TextRange selection, BlockStyle value, bool setRole,
         auto style = styles_[i];
         if (setRole) {
             style.role = value.role;
-            if (style.role != Role::list) style.depth = 0;
+            if (!nests(style.role)) style.depth = 0;
+            if (style.role != Role::task) style.done = false;
         }
         if (setAlignment) style.alignment = value.alignment;
-        if (nest && style.role == Role::list) style.depth = std::clamp(style.depth + nest, 0, 6);
+        if (nest && nests(style.role)) style.depth = std::clamp(style.depth + nest, 0, 6);
         if (style == styles_[i]) continue;
         if (!changed) formatHistory(selection);
         changed = true;
@@ -275,6 +282,21 @@ bool EditorDocument::toggle(TextRange selection, SpanKind kind) {
     if (!remove) next.push_back({selection.start, selection.end, kind, {}});
     formatHistory(selection);
     spans_ = std::move(next);
+    return true;
+}
+
+bool EditorDocument::toggleDone(TextRange range, TextRange selection) {
+    if (styles_.empty()) return false;
+    const auto first = blockAt(range.start), last = lastSelected(range);
+    bool any = false, all = true;
+    for (auto i = first; i <= last; ++i) {
+        if (styles_[i].role != Role::task) continue;
+        any = true;
+        all = all && styles_[i].done;
+    }
+    if (!any) return false;
+    formatHistory(range, selection);
+    for (auto i = first; i <= last; ++i) if (styles_[i].role == Role::task) styles_[i].done = !all;
     return true;
 }
 
@@ -371,7 +393,8 @@ int EditorDocument::convert(const Shortcut& shortcut, TextRange selection) {
     if (shortcut.role) {
         auto& style = styles_[block];
         style.role = *shortcut.role;
-        if (style.role != Role::list) style.depth = 0;
+        if (!nests(style.role)) style.depth = 0;
+        style.done = style.role == Role::task && shortcut.done;
     }
     breakTyping();
     discardRedo();

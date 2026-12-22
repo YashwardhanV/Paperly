@@ -59,6 +59,8 @@ Icon commandIcon(UINT id) {
     case lightTheme: return Icon::sun;
     case darkTheme: return Icon::moon;
     case saveCommand: return Icon::check;
+    case checklistCommand:
+    case toggleTaskCommand: return Icon::checklist;
     case sourceCommand: return Icon::link;
     case settingsCommand: return Icon::settings;
     case noteInfoCommand: return Icon::info;

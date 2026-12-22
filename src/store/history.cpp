@@ -129,9 +129,9 @@ bool loadRevision(sqlite3* db, NoteId note, std::int64_t revisionId, Note& resul
     // Pre-v4 revisions contain only plain paragraphs, even if today's blocks are styled.
     if (styles.empty()) result.styles.resize(result.blocks.size());
     for (std::size_t i = 0; i < styles.size(); i += 3) {
-        if (styles[i] < '0' || styles[i] > '6' || styles[i+1] < '0' || styles[i+1] > '3' ||
+        if (styles[i] < '0' || styles[i] > '0' + lastRoleCode || styles[i+1] < '0' || styles[i+1] > '3' ||
             styles[i+2] < '0' || styles[i+2] > '6') throw StoreError(StoreProblem::invalid);
-        result.styles.push_back({static_cast<Role>(styles[i]-'0'), static_cast<Alignment>(styles[i+1]-'0'), styles[i+2]-'0'});
+        result.styles.push_back(styleFrom(styles[i]-'0', static_cast<Alignment>(styles[i+1]-'0'), styles[i+2]-'0'));
     }
     Payload spans(query.string(8));
     while (spans.more()) {
@@ -172,7 +172,7 @@ void checkpointNote(sqlite3* db, NoteId noteId, bool safety) {
     insert.bind(12, note.source);
     std::string styles;
     for (const auto& style : note.styles) {
-        styles.push_back(static_cast<char>('0' + static_cast<int>(style.role)));
+        styles.push_back(static_cast<char>('0' + roleCode(style)));
         styles.push_back(static_cast<char>('0' + static_cast<int>(style.alignment)));
         styles.push_back(static_cast<char>('0' + style.depth));
     }

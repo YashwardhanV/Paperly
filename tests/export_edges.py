@@ -36,12 +36,14 @@ def check(h, checker):
         db.execute("INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context) VALUES(1,0,NULL,0,1,'Detached question','context')")
         db.execute("""INSERT INTO notes(id,notebook_id,client_draft_id,derived_title,rev,last_batch_id,activity,sort_key)
                       VALUES(2,1,'other','Long chapter',1,'test',0,2048)""")
-        parts = ["My heading","item","subitem","quote","x = 1\t # "+("abc"*3000),"𠀀"]
+        parts = ["My heading","item","subitem","quote","call home","pay the rent <now>","open parent","done child","x = 1\t # "+("abc"*3000),"𠀀"]
         parts += ["example words "*70]*300+["Unique last paragraph"]
-        kinds = ["heading2","list","list","quote","code","paragraph"]
+        kinds = ["heading2","list","list","quote","task","task","task","task","code","paragraph"]
+        done, deep = {5, 7}, {2, 7}
         for i, part in enumerate(parts):
-            db.execute("INSERT INTO blocks(id,note_id,sort_key,text_utf8,kind,depth) VALUES(?,2,?,?,?,?)",
-                       (100+i,i+1,part,kinds[i] if i<len(kinds) else "paragraph",int(i==2)))
+            db.execute("INSERT INTO blocks(id,note_id,sort_key,text_utf8,kind,depth,attr_json) VALUES(?,2,?,?,?,?,?)",
+                       (100+i,i+1,part,kinds[i] if i<len(kinds) else "paragraph",int(i in deep),
+                        '{"done":true}' if i in done else "{}"))
         db.execute("INSERT INTO block_identities SELECT id,note_id FROM blocks WHERE note_id=2")
         db.execute("INSERT INTO view_state(note_id,caret_block,caret_u16,first_visible_block,first_visible_u16) VALUES(2,100,0,100,0)")
     stale=h.library/"exports"/"job-00000000-0000-0000-0000-000000000000"
@@ -62,7 +64,8 @@ def check(h, checker):
     v=until(lambda:find_window("#32770","Paperly export"),"selection preview")
     ready(v)
     root,=(h.library/"exports").glob("job-*")
-    assert (root/"result").read_bytes().decode()=="Long chapter\r\n\r\n"+"\r\n".join(parts)
+    assert (root/"result").read_bytes().decode()=="Long chapter\r\n\r\n"+"\r\n".join(
+        ("[x] " if i in done else "[ ] " if kinds[i:i+1]==["task"] else "")+part for i, part in enumerate(parts))
     accept(v,2)
     print("Stale job cleanup, detached warning and subset passed.")
     v=start(f,2,1,study=1)
@@ -74,6 +77,8 @@ def check(h, checker):
     assert "Detached question" not in markup
     assert "<h2" in markup and "<ul><li" in markup and "item<ul>" in markup
     assert "<blockquote" in markup and "<pre" in markup and "Unique last paragraph" in markup
+    for box, words in (("\u2610","call home"),("\u2611","pay the rent &lt;now&gt;"),("\u2610","open parent<ul>"),("\u2611","done child")):
+        assert f' task">{box} {words}' in markup, words
     with zipfile.ZipFile(file) as z:
         assert 'c2p2.xhtml' in z.namelist()
     accept(v,2)
@@ -82,7 +87,7 @@ def check(h, checker):
     assert "Missing glyphs" in warning,warning
     accept(v,2)
     h.close(app,f)
-    print("Split chapters, nesting, long code and PDF glyph warning passed.")
+    print("Split chapters, nesting, checklists, long code and PDF glyph warning passed.")
     if checker:
         subprocess.run(["java","-jar",checker,file],check=True,creationflags=subprocess.CREATE_NO_WINDOW)
 

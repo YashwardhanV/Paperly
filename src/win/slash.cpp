@@ -15,12 +15,13 @@ constexpr wchar_t slashClass[] = L"Paperly.Slash";
 constexpr int rowHeight = 34, menuWidth = 248, padding = 4;
 constexpr DWORD cornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE, Windows 11.
 
-// Checklist and Link to note arrive with their storage in U6.
+// Link to note arrives with note links in U6.
 const SlashItem slashItems[]{
     {roleBase + 1, std::nullopt, L"H1", L"Heading 1", L"#", L"title h1 heading", false},
     {roleBase + 2, std::nullopt, L"H2", L"Heading 2", L"##", L"h2 heading subtitle", false},
     {roleBase + 3, std::nullopt, L"H3", L"Heading 3", L"###", L"h3 heading", false},
     {roleBase + 4, Icon::list, nullptr, L"List", L"-", L"bullet ul points", false},
+    {checklistCommand, Icon::checklist, nullptr, L"Checklist", L"[ ]", L"task todo to-do checkbox tick", false},
     {roleBase + 5, Icon::quote, nullptr, L"Quote", L">", L"blockquote citation", false},
     {roleBase + 6, Icon::code, nullptr, L"Code", L"```", L"code block snippet monospace", false},
     {ribbon, Icon::ribbon, nullptr, L"Ribbon", L"", L"bookmark mark", true},

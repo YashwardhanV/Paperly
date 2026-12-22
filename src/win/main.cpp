@@ -323,8 +323,32 @@ private:
             case WM_UNDO:
             case EM_UNDO: return self.historyStep(false);
             case EM_REDO: return self.historyStep(true);
-            case WM_LBUTTONDOWN: self.inlineMask_ = 0; self.document_.breakTyping(); break;
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONDBLCLK:
+                if (const auto task = self.taskUnder(lParam); task && self.editable_ && !self.composing_) {
+                    // The caret stays. The button's release belongs to this click, not to a selection.
+                    self.boxPressed_ = true;
+                    if (GetFocus() != window) SetFocus(window);
+                    self.toggleTask(task);
+                    return 0;
+                }
+                if (message == WM_LBUTTONDBLCLK) break;
+                self.inlineMask_ = 0;
+                self.document_.breakTyping();
+                break;
+            case WM_SETCURSOR:
+                if (LOWORD(lParam) == HTCLIENT && self.editable_) {
+                    POINT at{};
+                    GetCursorPos(&at);
+                    ScreenToClient(window, &at);
+                    if (self.surface_.taskAt(window, self.document_, at)) {
+                        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                        return TRUE;
+                    }
+                }
+                break;
             case WM_LBUTTONUP:
+                if (std::exchange(self.boxPressed_, false)) return 0;
                 if (self.modern()) {
                     const auto result = DefSubclassProc(window, message, wParam, lParam);
                     self.mouseSelection();
@@ -753,9 +777,10 @@ private:
         CommandState state{quick_, conflict_};
         if (editor_ && !document_.styles().empty()) {
             const auto style = currentStyle();
-            state.canNest = style.role == Role::list && style.depth < 6;
+            state.canNest = nests(style.role) && style.depth < 6;
             state.canUnnest = style.depth != 0;
             state.inCode = style.role == Role::code;
+            state.inTask = style.role == Role::task;
             const auto range = selection();
             state.selection = range.start != range.end;
         }
@@ -787,7 +812,9 @@ private:
         const auto zoom = L"Reset &zoom (" + std::to_wstring(surface_.zoom) + L"%)\tCtrl+0";
         ModifyMenuW(viewMenu_, zoomReset, MF_BYCOMMAND | MF_STRING, zoomReset, zoom.c_str());
         const auto style = currentStyle();
-        CheckMenuRadioItem(formatMenu_, roleBase, roleBase + 6, roleBase + static_cast<UINT>(style.role), MF_BYCOMMAND);
+        // The classic menu has no Checklist: a task leaves its styles unchecked.
+        if (style.role == Role::task) for (UINT i = roleBase; i < checklistCommand; ++i) check(formatMenu_, i, false);
+        else CheckMenuRadioItem(formatMenu_, roleBase, roleBase + 6, roleBase + static_cast<UINT>(style.role), MF_BYCOMMAND);
         CheckMenuRadioItem(formatMenu_, alignBase, alignBase + 3, alignBase + static_cast<UINT>(style.alignment), MF_BYCOMMAND);
         const auto inks = GetSubMenu(formatMenu_, GetMenuItemCount(formatMenu_) - 1);
         CheckMenuRadioItem(inks, inkBase, inkBase + 3, inkBase + static_cast<UINT>(value.ink), MF_BYCOMMAND);
@@ -1512,6 +1539,7 @@ private:
         case copyForAi: copyAsMarkdown(true); return true;
         case pastePlain: paste(PasteAs::plain); return true;
         case copyCodeCommand: copyCodeAtCaret(); return true;
+        case toggleTaskCommand: toggleTask(); return true;
         case dateCommand: insertDate(); return true;
         case noteInfoCommand: command(sourceCommand); return true;
         case exportShowCommand:
@@ -2187,7 +2215,7 @@ private:
             return true;
         }
         if (id >= firstMarker && id < firstMarker + 128) return true;
-        if ((id >= roleBase && id <= roleBase + 6) || (id >= alignBase && id <= unnestCommand) ||
+        if ((id >= roleBase && id <= checklistCommand) || (id >= alignBase && id <= unnestCommand) ||
             (id >= italicCommand && id <= highlightCommand)) id = undoCommand;
         switch (id) {
         case studyReveal: revealQuestion(); return true;
@@ -2197,7 +2225,7 @@ private:
         case panelClose: endRevision(); return true;
         case undoCommand: case redoCommand: case cutCommand: case copyCommand: case pasteCommand: case pasteCode:
         case pastePlain: case ribbon: case question: case dateCommand: case copyMarkdown: case copyForAi:
-        case copyCodeCommand:
+        case copyCodeCommand: case toggleTaskCommand:
             status(L"End revision to work on the page.");
             return true;
         case saveCommand: case retryCommand: case copyFileCommand: case exitCommand: case zoomIn: case zoomOut: case zoomReset:
@@ -2625,7 +2653,7 @@ private:
             }
             applied = document_.toggle(range, static_cast<SpanKind>(bit));
         } else {
-            const bool role = id >= roleBase && id <= roleBase + 6;
+            const bool role = id >= roleBase && id <= checklistCommand;
             const bool align = id >= alignBase && id <= alignBase + 3;
             BlockStyle value{};
             if (role) value.role = static_cast<Role>(id - roleBase);
@@ -2688,7 +2716,7 @@ private:
             if (!quick_) panelCommand(id);
             return;
         }
-        if ((id >= roleBase && id <= roleBase + 6) || (id >= alignBase && id <= unnestCommand) ||
+        if ((id >= roleBase && id <= checklistCommand) || (id >= alignBase && id <= unnestCommand) ||
             (id >= italicCommand && id <= highlightCommand)) return format(id);
         if ((id >= inkBase && id <= inkBase + 3) || (id >= readingFont && id <= ruledPaper) ||
             id == personalFont || id == cursiveTitle || id == inheritCommand) return appearance(id);
@@ -4380,8 +4408,8 @@ private:
             if (!menu) return;
             const auto style = currentStyle();
             if (id == styleMenu) {
-                for (UINT i = 0; i < 7; ++i) AppendMenuW(menu, MF_STRING, roleBase + i, roleName(static_cast<Role>(i)));
-                CheckMenuRadioItem(menu, roleBase, roleBase + 6, roleBase + static_cast<UINT>(style.role), MF_BYCOMMAND);
+                for (UINT i = 0; i < 8; ++i) AppendMenuW(menu, MF_STRING, roleBase + i, roleName(static_cast<Role>(i)));
+                CheckMenuRadioItem(menu, roleBase, checklistCommand, roleBase + static_cast<UINT>(style.role), MF_BYCOMMAND);
             } else if (id == alignMenu) {
                 appendAlignment(menu, style);
             } else {
@@ -4417,7 +4445,7 @@ private:
 
     void formatPressed(UINT id) {
         // List, Quote and Code toggle: pressing one that is on returns the paragraph to plain text.
-        if (id >= roleBase + 4 && id <= roleBase + 6 && !document_.styles().empty() &&
+        if (id >= roleBase + 4 && id <= checklistCommand && !document_.styles().empty() &&
             currentStyle().role == static_cast<Role>(id - roleBase)) id = roleBase;
         command(id);
     }
@@ -4429,7 +4457,7 @@ private:
         const auto style = document_.styles()[document_.blockAt(range.start)];
         value.role = style.role;
         value.alignment = style.alignment;
-        value.canNest = style.role == Role::list && style.depth < 6;
+        value.canNest = nests(style.role) && style.depth < 6;
         value.canUnnest = style.depth != 0;
         bool* marks[]{&value.emphasis, &value.strong, &value.highlight};
         for (unsigned k = 0; k < 3; ++k) {
@@ -4541,6 +4569,27 @@ private:
         refreshFormat(true);
     }
 
+    std::optional<std::size_t> taskUnder(LPARAM position) const {
+        return surface_.taskAt(editor_, document_, {GET_X_LPARAM(position), GET_Y_LPARAM(position)});
+    }
+
+    // One undo step for the clicked box, or for every task in the selection. Works in classic
+    // too, so a note with tasks is usable there.
+    void toggleTask(std::optional<std::size_t> clicked = {}) {
+        if (!editable_ || composing_ || replacing_ || document_.styles().empty()) return;
+        const auto caret = selection();
+        const TextRange range = clicked ? TextRange{document_.start(*clicked), document_.start(*clicked)} : caret;
+        if (!document_.toggleDone(range, caret)) return;
+        const auto first = document_.blockAt(range.start), last = document_.lastSelected(range);
+        project(first, last);
+        changed();
+        refreshFormat();
+        const auto task = std::ranges::find(document_.styles().begin() + static_cast<std::ptrdiff_t>(first),
+                                            document_.styles().end(), Role::task, &BlockStyle::role);
+        announce(window_, task->done ? L"Done" : L"Not done");
+        trace_.mark("TaskToggled");
+    }
+
     // Enter after ``` (and a language name) makes a code paragraph instead of a new line.
     bool fence() {
         if (!autoformat_ || composing_ || replacing_ || !editable_ || GetKeyState(VK_SHIFT) < 0) return false;
@@ -4615,7 +4664,7 @@ private:
         closeSlash();
         if (!id || at < 0 || range.start != range.end || range.start <= at || !editable_ || composing_) return;
         Shortcut shortcut{{{at, range.start}}};
-        if (id >= roleBase && id <= roleBase + 6) shortcut.role = static_cast<Role>(id - roleBase);
+        if (id >= roleBase && id <= checklistCommand) shortcut.role = static_cast<Role>(id - roleBase);
         else if (id == dateCommand) {
             const auto date = todayText();
             shortcut.insert.assign(date.begin(), date.end());
@@ -4958,6 +5007,7 @@ private:
     std::size_t hoverBlock_{SIZE_MAX}, caretBlock_{SIZE_MAX}, codeShown_{};
     int slashAt_{-1};
     WPARAM swallowChar_{};
+    bool boxPressed_{};     // The mouse went down on a task's box.
     bool chromeQueued_{};
     bool toolbarOn_{true}, hideTyping_{true}, autoformat_{true}, altReveal_{}, quietArmed_{}, codeQueued_{}, studyLayout_{};
     Canvas titleCanvas_;

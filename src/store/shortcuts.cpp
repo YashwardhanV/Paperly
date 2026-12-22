@@ -103,8 +103,13 @@ std::optional<Shortcut> typedShortcut(const EditorDocument& doc, int caret) {
     if (caret - 1 < begin) return {};
     switch (t[caret - 1]) {
     case u' ': {
-        if (style.role != Role::paragraph) return {};
         const auto prefix = std::u16string_view(t).substr(begin, caret - 1 - begin);
+        // Also in a list, where "- [ ] " has already become an item.
+        if (style.role == Role::paragraph || style.role == Role::list) {
+            const bool done = prefix == u"[x]" || prefix == u"[X]";
+            if (done || prefix == u"[ ]") return Shortcut{{{begin, caret}}, {}, Role::task, {}, done};
+        }
+        if (style.role != Role::paragraph) return {};
         std::optional<Role> role;
         if (prefix == u"#") role = Role::title;
         else if (prefix == u"##") role = Role::heading2;

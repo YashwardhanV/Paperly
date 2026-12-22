@@ -18,15 +18,26 @@ struct InlineSpan {
     std::string value;
 };
 
-enum class Role { paragraph, title, heading2, heading3, list, quote, code };
+enum class Role { paragraph, title, heading2, heading3, list, quote, code, task };
 enum class Alignment { start, center, end, justify };
 
 struct BlockStyle {
     Role role{};
     Alignment alignment{};
     int depth{};
+    bool done{};     // Only a task can be done.
     bool operator==(const BlockStyle&) const = default;
 };
+
+constexpr bool nests(Role role) { return role == Role::list || role == Role::task; }
+
+// The role and the done state as one number, in revisions and export jobs: a done task is 8.
+constexpr int lastRoleCode = 8;
+constexpr int roleCode(const BlockStyle& style) { return static_cast<int>(style.role) + (style.done ? 1 : 0); }
+constexpr BlockStyle styleFrom(int code, Alignment alignment, int depth) {
+    return code == lastRoleCode ? BlockStyle{Role::task, alignment, depth, true}
+                                : BlockStyle{static_cast<Role>(code), alignment, depth};
+}
 
 enum class Face { reading, handwriting, mono, personal };
 enum class Ink { automatic, blue, green, plum };

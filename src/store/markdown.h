@@ -1,0 +1,27 @@
+#pragma once
+// Markdown in both directions: Copy as Markdown (U3) and smart paste (U6). Pure functions
+// over the editor model, so they are tested without a window.
+
+#include "editor_document.h"
+
+#include <string>
+#include <string_view>
+
+namespace paperly {
+// The selected paragraphs as Markdown with LF line ends: headings, lists, quotes, fenced
+// code, **bold**, _italic_ and ==highlight==. One line per paragraph. Characters that would
+// read as formatting are escaped, and marks that Markdown cannot delimit, such as half a word
+// in italics, use <em>, <strong> and <mark>. fromMarkdown(..., true) gives back the same
+// paragraphs, roles, list depth and marks. Alignment, and marks inside code, are left out.
+std::u16string markdown(const EditorDocument& doc, TextRange range);
+
+// True when text from elsewhere is worth formatting: a closed code fence, or two or more
+// lines that start a heading, a list item, a quote or a numbered item.
+bool markdownStructure(std::u16string_view text);
+
+// One paragraph per line, blank lines included. Markdown without a counterpart here
+// (tables, links, `inline code`, 1. numbers) keeps its characters. own is for text that
+// markdown() wrote: list depth is then two spaces a level, instead of being worked out from
+// the neighbouring items.
+Formatted fromMarkdown(std::u16string_view text, bool own = false);
+}

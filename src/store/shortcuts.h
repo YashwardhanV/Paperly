@@ -1,5 +1,5 @@
 #pragma once
-// Format as you type (U3) and Copy as Markdown. Pure functions over the editor model,
+// Format as you type (U3) and code language labels. Pure functions over the editor model,
 // so they are tested without a window. The caller decides when they may run: never
 // inside code, while an input method composes, or with the setting off.
 
@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace paperly {
 // After a character was typed just before caret: "# ", "## ", "### ", "- ", "* " and "> "
@@ -17,8 +18,8 @@ std::optional<Shortcut> fenceShortcut(const EditorDocument& doc, int caret);
 // The language a code block is probably written in, for its label: "Python", "C++" and so
 // on, or empty when there is no clear sign. first and last are paragraph indexes.
 std::u16string codeLanguage(const EditorDocument& doc, std::size_t first, std::size_t last);
-// The selected paragraphs as Markdown with LF line ends: headings, lists, quotes, fenced
-// code, **bold**, _italic_ and ==highlight==. One line per paragraph, so pasting it back
-// gives the same paragraphs.
-std::u16string markdown(const EditorDocument& doc, TextRange range);
+// The same guess as the word after an opening ```, or empty.
+std::u16string codeFence(const EditorDocument& doc, std::size_t first, std::size_t last);
+// True when text shows strong signs of a programming language.
+bool looksLikeCode(std::u16string_view text);
 }

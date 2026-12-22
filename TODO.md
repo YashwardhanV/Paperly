@@ -42,7 +42,16 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - The four exit gates pass, checked by `migration_test`, `schedule_test` and `tests/ui_study.py`.
   - Classic keeps its Revision mode dialog until U7. The Ribbons and Today rows wait for U6.
   - Tick U5 after the desktop checks. The main one is Narrator during revision: focus stays out of the page, but scan mode may still read covered text from Rich Edit. Also Narrator in the Study panel and Review, high contrast, and 150 % and 200 % scaling.
-- [ ] U6 New features.
+- [ ] **U6 New features.** Nine features, each on its own branch.
+  - [ ] Smart paste, on `ui/u6-smart-paste`. Built; evidence is in [progress](PROGRESS.md#ui-u6). Tick it after the desktop checks: paste a real answer copied from Claude and from ChatGPT, look at the toast in light, dark and high contrast, and hear Narrator read it.
+  - [ ] Copy for AI, and Copy as Markdown in the note row menu.
+  - [ ] Checklists, with `[ ] ` and the slash menu.
+  - [ ] Note links and backlinks, with Link in the bubble and Link to note in the slash menu.
+  - [ ] Pin and Today, with their sidebar rows and Ribbons.
+  - [ ] Sort Inbox.
+  - [ ] Ctrl+Tab and back/forward.
+  - [ ] Version history with differences.
+  - [ ] Automatic backups.
 - [ ] U7 Feedback, first run, cleanup and release.
 
 ## Phase Eight / Release qualification in progress

@@ -276,10 +276,11 @@ void checkPalette() {
             "classic state hides modern commands");
     require(std::ranges::none_of(matchCommands(L"", quick), [](const CommandInfo* c) { return (c->flags & normalOnly) != 0; }),
             "Quick Note hides library commands");
-    // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P, Ctrl+. (U3) and Ctrl+, for Settings (U4), with no chord
-    // used twice.
+    // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P, Ctrl+. (U3), Ctrl+, for Settings (U4) and
+    // Ctrl+Alt+Shift+V to paste plain text (U6), with no chord used twice.
     const auto modern = acceleratorKeys(true);
-    require(modern.size() == acceleratorKeys().size() + 4, "modern adds four keys");
+    require(modern.size() == acceleratorKeys().size() + 5, "modern adds five keys");
+    require(shortcutText(lookupCommand(pastePlain)->keys[0]) == L"Ctrl+Alt+Shift+V", "Paste plain text shortcut");
     require(std::ranges::any_of(modern, [](const ACCEL& a) { return a.key == VK_OEM_COMMA && a.cmd == settingsCommand; }),
             "Ctrl+, opens Settings");
     require(shortcutText(lookupCommand(settingsCommand)->keys[0]) == L"Ctrl+,", "Settings shortcut text");
@@ -291,7 +292,7 @@ void checkPalette() {
     if (table) DestroyAcceleratorTable(table);
     require(!commandAvailable(*lookupCommand(copyCodeCommand), {false, false, false, false, true}),
             "Copy code block needs the caret in code");
-    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P, Ctrl+. and Ctrl+,\n", listed);
+    std::printf("Palette: %zu commands findable by title, modern keys add Ctrl+K, Ctrl+Shift+P, Ctrl+., Ctrl+, and Ctrl+Alt+Shift+V\n", listed);
 }
 
 int main() {

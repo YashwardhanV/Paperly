@@ -330,6 +330,15 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [ ] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
+**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`; the other eight features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+
+- The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. The gate stays open until checklists and links round-trip too.
+- Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
+- Paperly marks its own copies on the clipboard. Its Markdown always formats when pasted, even one word; its plain text and code never do.
+- Numbered lines keep their number as text, because there is no numbered list role. Tables, links, rules and `` `inline code` `` keep their characters. Headings 4–6 become Heading 3.
+- Text whose only structure is `# ` lines and that looks like code stays plain, so a commented script is not turned into headings.
+- Format as you type also switches smart paste. Pastes over about 512,000 characters stay plain, so the undo history can hold them.
+
 ## Phase U7 · Feedback, first run, cleanup and release
 
 U7 finishes the edges people notice, deletes the old UI, and qualifies Paperly 0.9.0 the same way 0.8.0 was qualified. Canvas boards 6, 13 and 14.

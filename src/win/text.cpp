@@ -133,7 +133,27 @@ std::wstring readClipboard(HWND owner) {
     return logicalLines(std::wstring_view(value, static_cast<std::size_t>(end - value)));
 }
 
-bool writeClipboard(HWND owner, std::wstring_view value) {
+namespace {
+UINT sourceFormat() {
+    static const UINT format = RegisterClipboardFormatW(L"Paperly.TextSource");
+    return format;
+}
+}
+
+ClipboardSource clipboardSource(HWND owner) {
+    const auto format = sourceFormat();
+    if (!format || !IsClipboardFormatAvailable(format) || !OpenClipboard(owner)) return ClipboardSource::other;
+    struct CloseClipboardOnExit { ~CloseClipboardOnExit() { CloseClipboard(); } } close;
+    const auto data = GetClipboardData(format);
+    if (!data || GlobalSize(data) < sizeof(unsigned)) return ClipboardSource::other;
+    const auto* value = static_cast<const unsigned*>(GlobalLock(data));
+    if (!value) return ClipboardSource::other;
+    const auto source = *value;
+    GlobalUnlock(data);
+    return source == 1 ? ClipboardSource::text : source == 2 ? ClipboardSource::markdown : ClipboardSource::other;
+}
+
+bool writeClipboard(HWND owner, std::wstring_view value, ClipboardSource source) {
     if (!OpenClipboard(owner)) return false;
     struct CloseClipboardOnExit { ~CloseClipboardOnExit() { CloseClipboard(); } } close;
     const auto text = windowsLines(value);
@@ -143,7 +163,18 @@ bool writeClipboard(HWND owner, std::wstring_view value) {
     if (auto* buffer = GlobalLock(data)) {
         std::memcpy(buffer, text.c_str(), bytes);
         GlobalUnlock(data);
-        if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data)) return true;
+        if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data)) {
+            // Only a hint: the copy stands without it.
+            if (HGLOBAL mark = GlobalAlloc(GMEM_MOVEABLE, sizeof(unsigned))) {
+                auto* origin = static_cast<unsigned*>(GlobalLock(mark));
+                if (origin) {
+                    *origin = static_cast<unsigned>(source);
+                    GlobalUnlock(mark);
+                }
+                if (!origin || !sourceFormat() || !SetClipboardData(sourceFormat(), mark)) GlobalFree(mark);
+            }
+            return true;
+        }
     }
     GlobalFree(data);
     return false;

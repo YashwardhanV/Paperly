@@ -105,20 +105,20 @@ def ui_thread(frame):
 
 
 @contextmanager
-def modifiers(frame, ctrl=False, shift=False):
-    """Holds Ctrl or Shift for the app's UI thread, so GetKeyState sees them for posted keys.
+def modifiers(frame, ctrl=False, shift=False, alt=False):
+    """Holds Ctrl, Shift or Alt for the app's UI thread, so GetKeyState sees them for posted keys.
     The harness thread shares the app's desktop, so their input states can be attached."""
     me, app = current_thread(), ui_thread(frame)
     checked(attach_input(me, app, True))
     keys = (C.c_ubyte * 256)()
     try:
         checked(get_keys(keys))
-        for vk, held in ((0x11, ctrl), (0xA2, ctrl), (0x10, shift), (0xA0, shift)):
+        for vk, held in ((0x11, ctrl), (0xA2, ctrl), (0x10, shift), (0xA0, shift), (0x12, alt), (0xA4, alt)):
             keys[vk] = 0x80 if held else 0
         checked(set_keys(keys))
         yield
     finally:
-        for vk in (0x11, 0xA2, 0x10, 0xA0):
+        for vk in (0x11, 0xA2, 0x10, 0xA0, 0x12, 0xA4):
             keys[vk] = 0
         set_keys(keys)
         attach_input(me, app, False)
@@ -128,9 +128,9 @@ def press(target, vk):
     checked(post(target, WM_KEYDOWN, vk, 1))
 
 
-def press_held(frame, target, vk, done, info, ctrl=False, shift=False):
+def press_held(frame, target, vk, done, info, ctrl=False, shift=False, alt=False):
     """Presses vk with modifiers held until done() reports the effect."""
-    with modifiers(frame, ctrl, shift):
+    with modifiers(frame, ctrl, shift, alt):
         press(target, vk)
         return until(done, info, 10)
 

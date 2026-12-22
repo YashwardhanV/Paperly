@@ -1,5 +1,39 @@
 # Paperly progress
 
+<a id="ui-u6"></a>
+## UI rebuild U6 / New features / 22 December 2026
+
+**Smart paste, the first of nine features, is built on `ui/u6-smart-paste`. In `chrome=new`, Ctrl+V turns Markdown into formatting. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other eight features.**
+
+- **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
+- **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
+- **Store:** `markdown` holds both directions, and `EditorDocument::reformat` is the formatting's own undo step. The schema is unchanged.
+- **Copy as Markdown** now escapes characters that would read as formatting, so a copied note pastes back the same.
+
+### U6 exit gate
+
+- **Round trip.** Open. `ui_markdown` exports and reads back 40,000 random notes with no difference, and pastes and undoes 40,000 more. In the app, 15 blocks and 3 marks came back identical in the library. Alignment and marks inside code have no Markdown form, and checklists and links are not built yet.
+- The other items belong to the features still to come.
+
+### Other checks
+
+- **Debug and Release ([Debug log](out/ui-u6-gcc-debug/evidence/results.log), [Release log](out/ui-u6-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u6` passed in both, with 14 CTest suites. [`tests/ui_paste.py`](tests/ui_paste.py) covers the answer, undo, the plain cases, a long answer, Quick Note with a locked save, and classic.
+- **Paste in Release:** one answer p95 7.9 ms over 20 pastes (dispatch only, not paint); 69,959 characters took 1.02 s.
+- **Budgets in Release:** palette search p95 30.2 ms, note switch p95 46.0 ms, typing to paint p95 7.1 ms. Quick Note first paint had a median of 67.2 ms against 58.2 ms in classic.
+- **Against U5, run in turn:** palette search, note switch and capture paste were level. Capture paste had a p95 of 86.9 ms in the verification run, but 62.6 and 60.3 ms when repeated, against 61.2 and 61.8 for U5.
+- **Against Phase 8 ([paired run](out/ui-u6-evidence/paired/comparison.json), classic chrome, 30 samples each):** medians within 2.4 ms. The p95 was hotkey 9.5 against 11.3, note switch 26.5 against 20.4 and broad search 28.8 against 20.5; all are within budget. The normal-start p95 of 1,701 ms is the one-time v6 upgrade, as in U5.
+
+### Runs that did not count
+
+- The first full Debug run stopped in `motion_ui.py`: the overlay's first frame took longer than 200 ms. The cause was not found. It passed 3 of 3 repeats on this build and on U5's, and in both later runs. The limit is unchanged.
+- The first Release run passed without optimisation. Its folder was left from an earlier build with another spelling of the compiler path, so CMake reset its cache and dropped `CMAKE_BUILD_TYPE`. Slower palette and note-switch times gave it away. The folder was deleted and Release was run again; the figures above are from that run. `verify_x64.py` does not yet check for this.
+
+### Not yet checked
+
+- An answer copied from Claude or ChatGPT. The tests use text written in that form.
+- How the toast looks in light, dark and high contrast, and Narrator reading it.
+- 150 % and 200 % scaling.
+
 <a id="ui-u5"></a>
 ## UI rebuild U5 / Study and spaced review / 22 December 2026
 

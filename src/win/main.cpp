@@ -20,6 +20,7 @@
 #include "uia.h"
 #include "bubble.h"
 #include "formatbar.h"
+#include "markdown.h"
 #include "shortcuts.h"
 #include "slash.h"
 #include "sheet.h"
@@ -915,6 +916,10 @@ private:
                 if (IsWindowVisible(editor_)) SetFocus(editor_);
             }});
         toast_.create(window_, theme_, chromeFonts_);
+        // Here Ctrl+V formats Markdown, so the menu names both ways to paste.
+        const auto edit = GetSubMenu(bar_, 1);
+        ModifyMenuW(edit, pasteCommand, MF_BYCOMMAND | MF_STRING, pasteCommand, L"&Paste\tCtrl+V");
+        InsertMenuW(edit, pasteCode, MF_BYCOMMAND | MF_STRING, pastePlain, menuText(*lookupCommand(pastePlain)).c_str());
         buildPaperMenu();
         // The library and the palette are made when first needed, so Quick Note starts as fast as classic.
         ShowWindow(searchPill_.handle(), SW_SHOWNA);
@@ -1502,6 +1507,7 @@ private:
         }
         case bubbleCommand: showBubble(true); return true;
         case copyMarkdown: copyAsMarkdown(); return true;
+        case pastePlain: paste(PasteAs::plain); return true;
         case copyCodeCommand: copyCodeAtCaret(); return true;
         case dateCommand: insertDate(); return true;
         case noteInfoCommand: command(sourceCommand); return true;
@@ -2183,7 +2189,7 @@ private:
         case revisionMode:
         case panelClose: endRevision(); return true;
         case undoCommand: case redoCommand: case cutCommand: case copyCommand: case pasteCommand: case pasteCode:
-        case ribbon: case question: case dateCommand: case copyMarkdown: case copyCodeCommand:
+        case pastePlain: case ribbon: case question: case dateCommand: case copyMarkdown: case copyCodeCommand:
             status(L"End revision to work on the page.");
             return true;
         case saveCommand: case retryCommand: case copyFileCommand: case exitCommand: case zoomIn: case zoomOut: case zoomReset:
@@ -2712,7 +2718,7 @@ private:
         case defaultsCommand:
             if (editable_ && !composing_) request(Action::defaults);
             break;
-        case pasteCode: paste(true); break;
+        case pasteCode: paste(PasteAs::code); break;
         case sourceCommand: {
             if (!editable_ || composing_) return;
             auto value = fromUtf8(source_);
@@ -3278,6 +3284,7 @@ private:
     }
 
     void changed() {
+        dropPasteToast();
         if (!quick_) indicateMarks();
         updateMargin();
         // A code block's label follows its text.
@@ -3298,7 +3305,27 @@ private:
         SetTimer(window_, saveTimer, static_cast<UINT>(age >= 3000 ? 1 : std::min<ULONGLONG>(600, 3000 - age)), nullptr);
     }
 
-    void paste(bool code = false) {
+    enum class PasteAs { smart, plain, code };
+
+    // The formatted form of a paste, when it has one. chrome=new only, never in code, and never
+    // with Format as you type off.
+    std::optional<Formatted> smartPaste(const std::wstring& text, ClipboardSource source) const {
+        if (!modern() || !autoformat_ || source == ClipboardSource::text || document_.styles().empty()) return {};
+        const auto range = selection();
+        if (document_.styles()[document_.blockAt(range.start)].role == Role::code) return {};
+        const auto value = codeUnits(text);
+        const bool own = source == ClipboardSource::markdown;
+        if (!own && !markdownStructure(value)) return {};
+        auto formatted = fromMarkdown(value, own);
+        const bool plain = formatted.text == value && formatted.spans.empty() &&
+                           std::ranges::all_of(formatted.styles, [](const BlockStyle& s) { return s == BlockStyle{}; });
+        // An empty code fence would paste nothing at all.
+        if (plain || formatted.text.empty()) return {};
+        return formatted;
+    }
+
+    void paste(PasteAs as = PasteAs::smart) {
+        const bool code = as == PasteAs::code;
         if (composing_) return;
         if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) {
             status(L"Paste requires Unicode text.");
@@ -3306,9 +3333,13 @@ private:
         }
         const auto text = readClipboard(window_);
         if (text.empty()) return;
+        const auto source = as == PasteAs::smart ? clipboardSource(window_) : ClipboardSource::text;
         if (session_.pending() == Action::quick && !quick_) {
             auto combined = waitingInput_ + text;
             if (fitsNote(combined)) {
+                // Only a paste that is the whole queue can be formatted later.
+                waitingSource_ = waitingInput_.empty() ? source : ClipboardSource::text;
+                waitingSize_ = combined.size();
                 waitingInput_ = std::move(combined);
                 waitingPaste_ = true;
                 waitingCode_ = waitingCode_ || code;
@@ -3331,14 +3362,67 @@ private:
             return;
         }
         if (!document_.canRetain(range)) {
-            requestCheckpoint(range, [this, text, code, after = std::move(after)] {
-                insert(text, after, code);
+            requestCheckpoint(range, [this, text, code, source, after = std::move(after)] {
+                pasteText(text, after, code, source);
                 recordPaste();
             });
             return;
         }
-        insert(text, after, code);
+        pasteText(text, after, code, source);
         recordPaste();
+    }
+
+    void pasteText(const std::wstring& text, const std::wstring& next, bool code, ClipboardSource source) {
+        if (!code) if (const auto formatted = smartPaste(text, source)) if (insertFormatted(text, *formatted)) return;
+        insert(text, next, code);
+    }
+
+    // Two undo steps, the plain paste and its formatting, but one change on the page and one save.
+    bool insertFormatted(const std::wstring& text, const Formatted& formatted) {
+        const auto range = selection();
+        const auto value = codeUnits(text);
+        // The plain text must fit in the undo history, or one Ctrl+Z could not bring it back.
+        const auto bytes = value.size() * sizeof(char16_t) + formatted.styles.size() * sizeof(BlockStyle);
+        if (bytes > 1024 * 1024) return false;
+        std::wstring whole(document_.text().begin(), document_.text().end());
+        whole.replace(static_cast<std::size_t>(range.start), static_cast<std::size_t>(range.end - range.start),
+                      L"\n" + std::wstring(formatted.text.begin(), formatted.text.end()) + L"\n");
+        if (!fitsNote(whole)) return false;
+        closePopups();
+        document_.replace(range, value, range, false, std::nullopt, inlineMask_);
+        const TextRange pasted{range.start, range.start + static_cast<int>(value.size())};
+        const auto placed = document_.reformat(pasted, formatted);
+        // Without the formatting the plain paste stands; the page shows whichever the model holds.
+        const int end = placed ? placed->end : pasted.end, caret = placed ? placed->start : pasted.end;
+        const auto& all = document_.text();
+        const bool full = static_cast<std::size_t>(end - range.start) >= bulkText ||
+                          static_cast<std::size_t>(range.end - range.start) >= bulkText;
+        const auto shown = full ? editorLines({all.begin(), all.end()})
+                                : editorLines({all.begin() + range.start, all.begin() + end});
+        replacing_ = true;
+        if (full) loadEditorText(shown);
+        else {
+            SendMessageW(editor_, EM_SETSEL, range.start, range.end);
+            SendMessageW(editor_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(shown.c_str()));
+        }
+        if (full) project();
+        else project(document_.blockAt(range.start), document_.blockAt(end));
+        SendMessageW(editor_, EM_SETSEL, caret, caret);
+        SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
+        replacing_ = false;
+        inlineMask_ = 0;
+        changed();
+        refreshFormat(true);
+        if (placed) {
+            toast_.show(L"Formatted from Markdown", L"Undo", undoCommand);
+            trace_.mark("SmartPaste");
+        }
+        return true;
+    }
+
+    // Its Undo means the paste, so the toast goes with the next edit or note.
+    void dropPasteToast() {
+        if (toast_.command() == undoCommand) toast_.hide();
     }
 
     void insert(const std::wstring& text, const std::wstring& next, bool code) {
@@ -3778,6 +3862,7 @@ private:
 
     void replace(const std::optional<Note>& note) {
         endRevision();
+        dropPasteToast();
         note_ = note.value_or(Note{});
         resumePending_ = false;
         checkpointEdit_ = {};
@@ -3914,7 +3999,10 @@ private:
             setMode();
             ready(true);
             if (!waitingInput_.empty()) {
-                insert(waitingInput_, waitingInput_, std::exchange(waitingCode_, false));
+                const bool alone = waitingInput_.size() == waitingSize_;
+                pasteText(waitingInput_, waitingInput_, std::exchange(waitingCode_, false),
+                          alone ? waitingSource_ : ClipboardSource::text);
+                waitingSize_ = 0;
                 waitingInput_.clear();
                 if (std::exchange(waitingPaste_, false)) recordPaste();
             }
@@ -4733,8 +4821,8 @@ private:
             status(L"Nothing to copy.");
             return;
         }
-        status(writeClipboard(window_, std::wstring(text.begin(), text.end())) ? L"Copied as Markdown"
-                                                                               : L"Clipboard is busy. Try copying again.");
+        const bool copied = writeClipboard(window_, std::wstring(text.begin(), text.end()), ClipboardSource::markdown);
+        status(copied ? L"Copied as Markdown" : L"Clipboard is busy. Try copying again.");
     }
 
     static std::wstring todayText() {
@@ -4851,6 +4939,9 @@ private:
     std::optional<Work> failedWork_;
     std::optional<std::uint64_t> copySavedGeneration_;
     std::wstring waitingInput_;
+    // Where the queue came from, while it is one paste of waitingSize_ characters.
+    ClipboardSource waitingSource_{ClipboardSource::text};
+    std::size_t waitingSize_{};
     std::function<void()> checkpointEdit_;
     TextRange checkpointRange_{};
     int newPaper_{-1}, shortcut_{};

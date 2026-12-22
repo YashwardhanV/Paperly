@@ -17,7 +17,11 @@ std::wstring readEditor(HWND editor);
 int editorLength(HWND editor);
 std::wstring readEditorRange(HWND editor, int start, int end);
 std::wstring readClipboard(HWND owner);
-bool writeClipboard(HWND owner, std::wstring_view value);
+// Where clipboard text came from. Paperly marks its own copies with a private format beside the
+// text: its Markdown always formats again when pasted, and its plain text and code never do.
+enum class ClipboardSource : unsigned { other, text, markdown };
+ClipboardSource clipboardSource(HWND owner);
+bool writeClipboard(HWND owner, std::wstring_view value, ClipboardSource source = ClipboardSource::text);
 bool meaningful(std::wstring_view text);
 std::string deriveTitle(std::wstring_view text);
 bool fitsNote(std::wstring_view text);

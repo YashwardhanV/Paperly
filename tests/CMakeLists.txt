@@ -75,6 +75,13 @@ target_link_libraries(paperly_shortcuts_test PRIVATE paperly_store)
 paperly_first_party(paperly_shortcuts_test)
 add_test(NAME ui_shortcuts COMMAND paperly_shortcuts_test)
 
+# U6: smart paste, and the round trip with Copy as Markdown.
+add_executable(paperly_markdown_test markdown_test.cpp)
+target_compile_definitions(paperly_markdown_test PRIVATE NOMINMAX)
+target_link_libraries(paperly_markdown_test PRIVATE paperly_store)
+paperly_first_party(paperly_markdown_test)
+add_test(NAME ui_markdown COMMAND paperly_markdown_test)
+
 # U4: writing.ini through Preferences, shared by the window and the Settings page.
 add_executable(paperly_preferences_test preferences_test.cpp ../src/win/preferences.cpp)
 target_include_directories(paperly_preferences_test PRIVATE ../src/win)

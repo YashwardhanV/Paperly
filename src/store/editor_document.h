@@ -28,6 +28,13 @@ struct Shortcut {
     std::optional<SpanKind> kind{};
 };
 
+// Text with its formatting: one style per line, and spans at offsets in text.
+struct Formatted {
+    std::u16string text;
+    std::vector<BlockStyle> styles;
+    std::vector<InlineSpan> spans;
+};
+
 class EditorDocument {
 public:
     void reset(std::u16string text = {}, std::vector<BlockId> blocks = {}, std::vector<InlineSpan> spans = {},
@@ -48,6 +55,11 @@ public:
     // shortcut was typed with. Returns the caret afterwards, or -1 when the shortcut does not
     // fit the text, which is then unchanged.
     int convert(const Shortcut& shortcut, TextRange selection);
+    // Swaps text that was just pasted into range for its formatted form, as an undo step of its
+    // own: undo gives the plain text back. A heading, list item, quote or code never merges with
+    // the paragraph around it. Returns the caret after the paste and the end of the changed text,
+    // or nothing when value does not fit, and then the document is unchanged.
+    std::optional<TextRange> reformat(TextRange range, const Formatted& value);
     // Sets the style of the paragraph the last edit created, without an undo step of its own:
     // undoing that edit removes the paragraph, and redoing it restores this style with it.
     void settle(std::size_t block, BlockStyle style) {

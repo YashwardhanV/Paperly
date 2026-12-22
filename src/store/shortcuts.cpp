@@ -91,49 +91,6 @@ int detect(const EditorDocument& doc, std::size_t first, std::size_t last) {
     if (end <= begin) return -1;
     return detect(std::u16string_view(doc.text()).substr(begin, end - begin));
 }
-
-std::u16string_view marker(SpanKind kind) {
-    switch (kind) {
-    case SpanKind::strong: return u"**";
-    case SpanKind::emphasis: return u"_";
-    case SpanKind::highlight: return u"==";
-    case SpanKind::link: break;
-    }
-    return {};
-}
-
-void inlineMarkdown(const EditorDocument& doc, int begin, int end, std::u16string& out) {
-    struct Edge {
-        int at;
-        bool open;
-        int order;
-        SpanKind kind;
-    };
-    std::vector<std::pair<int, const InlineSpan*>> spans;
-    for (const auto& span : doc.spans()) {
-        if (span.kind == SpanKind::link || span.end <= begin || span.start >= end) continue;
-        spans.push_back({std::max(span.start, begin), &span});
-    }
-    std::ranges::stable_sort(spans, {}, &std::pair<int, const InlineSpan*>::first);
-    std::vector<Edge> edges;
-    for (int order = 0; order < static_cast<int>(spans.size()); ++order) {
-        const auto& span = *spans[order].second;
-        edges.push_back({std::max(span.start, begin), true, order, span.kind});
-        edges.push_back({std::min(span.end, end), false, order, span.kind});
-    }
-    std::ranges::sort(edges, [](const Edge& a, const Edge& b) {
-        if (a.at != b.at) return a.at < b.at;
-        if (a.open != b.open) return !a.open;              // Close before opening at one position.
-        return a.open ? a.order < b.order : a.order > b.order;  // Nest: close the latest first.
-    });
-    int at = begin;
-    for (const auto& edge : edges) {
-        out.append(doc.text(), at, edge.at - at);
-        out += marker(edge.kind);
-        at = edge.at;
-    }
-    out.append(doc.text(), at, end - at);
-}
 }
 
 std::optional<Shortcut> typedShortcut(const EditorDocument& doc, int caret) {
@@ -187,54 +144,10 @@ std::u16string codeLanguage(const EditorDocument& doc, std::size_t first, std::s
     return found < 0 ? std::u16string{} : std::u16string(languages[found].name);
 }
 
-std::u16string markdown(const EditorDocument& doc, TextRange range) {
-    const auto& styles = doc.styles();
-    const int size = static_cast<int>(doc.text().size());
-    range.start = std::clamp(range.start, 0, size);
-    range.end = std::clamp(range.end, range.start, size);
-    if (styles.empty() || range.start == range.end) return {};
-    const auto first = doc.blockAt(range.start), last = doc.lastSelected(range);
-    std::vector<std::u16string> lines;
-    bool code = false;
-    for (auto i = first; i <= last; ++i) {
-        const auto style = styles[i];
-        const int begin = std::max(doc.start(i), range.start);
-        const int end = std::max(begin, std::min(blockEnd(doc, i), range.end));
-        const bool whole = begin == doc.start(i);
-        if ((style.role == Role::code) != code) {
-            if (code) lines.emplace_back(u"```");
-            else {
-                auto runEnd = i;
-                while (runEnd < last && styles[runEnd + 1].role == Role::code) ++runEnd;
-                const int found = detect(doc, i, runEnd);
-                lines.emplace_back(std::u16string(u"```") + (found < 0 ? u"" : languages[found].fence));
-            }
-            code = !code;
-        }
-        std::u16string line;
-        if (code) {
-            line.assign(doc.text(), begin, end - begin);
-        } else {
-            if (whole) {
-                switch (style.role) {
-                case Role::title: line = u"# "; break;
-                case Role::heading2: line = u"## "; break;
-                case Role::heading3: line = u"### "; break;
-                case Role::list: line = std::u16string(2 * static_cast<std::size_t>(style.depth), u' ') + u"- "; break;
-                case Role::quote: line = u"> "; break;
-                default: break;
-                }
-            }
-            inlineMarkdown(doc, begin, end, line);
-        }
-        lines.push_back(std::move(line));
-    }
-    if (code) lines.emplace_back(u"```");
-    std::u16string out;
-    for (std::size_t i = 0; i < lines.size(); ++i) {
-        if (i) out += u'\n';
-        out += lines[i];
-    }
-    return out;
+std::u16string codeFence(const EditorDocument& doc, std::size_t first, std::size_t last) {
+    const int found = detect(doc, first, last);
+    return found < 0 ? std::u16string{} : std::u16string(languages[found].fence);
 }
+
+bool looksLikeCode(std::u16string_view text) { return detect(text.substr(0, 4096)) >= 0; }
 }

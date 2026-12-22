@@ -40,7 +40,7 @@ constexpr CommandInfo table[] = {
     {redoCommand, Menu::edit, L"&Redo", nullptr, L"repeat", {ctrl('Y')}, 0, nullptr},
     {cutCommand, Menu::edit, L"Cu&t", nullptr, L"clipboard", {ctrl('X'), shift(VK_DELETE)}, 0, nullptr},
     {copyCommand, Menu::edit, L"&Copy", nullptr, L"clipboard", {ctrl('C'), ctrl(VK_INSERT)}, 0, nullptr},
-    {pasteCommand, Menu::edit, L"&Paste as text", nullptr, L"clipboard", {ctrl('V'), shift(VK_INSERT)}, 0, nullptr},
+    {pasteCommand, Menu::edit, L"&Paste as text", L"Paste", L"clipboard", {ctrl('V'), shift(VK_INSERT)}, 0, nullptr},
     {pasteCode, Menu::edit, L"Paste as &code", nullptr, L"clipboard monospace snippet", {ctrlShift('V')}, 0, nullptr},
     {sourceCommand, Menu::edit, L"Note &source...", L"Edit note source", L"url link origin", {}, 0, nullptr},
     {findCommand, Menu::edit, L"&Find...", L"Find in note", L"search", {ctrl('F')}, 0, nullptr},
@@ -175,6 +175,9 @@ constexpr CommandInfo table[] = {
     {noteInfoCommand, Menu::none, L"Note &info", L"Note info", L"source url reference created words versions details",
      {}, modern, nullptr},
     {reviewCommand, Menu::none, L"Review", L"Review due questions", L"spaced study quiz cards remember", {}, modern, nullptr},
+    // chrome=new U6.
+    {pastePlain, Menu::none, L"Paste p&lain text", L"Paste plain text", L"clipboard raw markdown unformatted",
+     {{FCONTROL | FSHIFT | FALT, 'V'}}, modern, nullptr},
     {exportShowCommand, Menu::none, L"Show in folder", L"Show the exported file", L"", {}, contextual | modern, nullptr},
 };
 

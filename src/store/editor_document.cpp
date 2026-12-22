@@ -379,6 +379,51 @@ int EditorDocument::convert(const Shortcut& shortcut, TextRange selection) {
     return map(selection.end);
 }
 
+std::optional<TextRange> EditorDocument::reformat(TextRange range, const Formatted& value) {
+    const auto lines = static_cast<std::size_t>(std::ranges::count(value.text, u'\n')) + 1;
+    if (value.styles.size() != lines || range.start < 0 || range.start > range.end ||
+        range.end > static_cast<int>(text_.size()) || betweenSurrogates(text_, range.start) ||
+        betweenSurrogates(text_, range.end)) return {};
+    const auto first = blockAt(range.start), last = blockAt(range.end);
+    const bool head = range.start > start(first);
+    const bool tail = range.end < start(last + 1) - (last + 1 < blocks_.size() ? 1 : 0);
+    auto text = value.text;
+    auto styles = value.styles;
+    const auto lastLine = text.rfind(u'\n');
+    const bool openEnd = lastLine == std::u16string::npos ? text.empty() : lastLine + 1 == text.size();
+    int shift = range.start;
+    if (head && styles.front().role != Role::paragraph) {
+        text.insert(text.begin(), u'\n');
+        styles.insert(styles.begin(), styles_[first]);
+        ++shift;
+    } else if (head || (lines == 1 && styles.front().role == Role::paragraph)) {
+        // Joins the paragraph it was pasted into.
+        styles.front() = styles_[first];
+    }
+    const int caret = range.start + static_cast<int>(text.size());
+    if (tail && value.styles.back().role != Role::paragraph) {
+        text += u'\n';
+        styles.push_back(styles_[last]);
+    } else if (tail && openEnd) {
+        styles.back() = styles_[last];
+    }
+    const int end = range.start + static_cast<int>(text.size());
+    auto spans = rebase(spans_, range, static_cast<int>(text.size()));
+    for (const auto& span : value.spans) spans.push_back({span.start + shift, span.end + shift, span.kind, span.value});
+    auto annotations = annotations_;
+    for (auto& a : annotations) {
+        if (a.at >= range.end && range.end > range.start) a.at += end - range.end;
+        else if (a.at > range.start) a.at = std::min(a.at, end);
+    }
+    auto inverse = apply(range, text, {range.end, range.end}, nullptr, &spans);
+    annotations_ = std::move(annotations);
+    std::ranges::copy(styles, styles_.begin() + first);
+    breakTyping();
+    discardRedo();
+    retain(undo_, std::move(inverse));
+    return TextRange{caret, end};
+}
+
 bool EditorDocument::replace(TextRange range, const std::u16string& text, TextRange selection, bool typing,
                              std::optional<Role> role, unsigned inlineMask) {
     if (range.start >= 0 && range.end >= range.start &&

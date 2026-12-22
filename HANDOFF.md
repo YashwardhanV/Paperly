@@ -1,8 +1,8 @@
 # Paperly handoff
 
-## UI rebuild / U0–U5 / 22 December 2026
+## UI rebuild / U0–U6 / 22 December 2026
 
-U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for their desktop checks; U6 (new features) is next.
+U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for their desktop checks. U6 (new features) has begun: smart paste is built on `ui/u6-smart-paste`, cut from `ui/u5-study-review`. The build order of the rest is in the [plan](docs/UI-REBUILD.md#phase-u6--new-features).
 
 **U5 changes the library.** The first start of a U5 build, in either chrome, upgrades the library to schema v6 and keeps a verified `notes.sqlite3.v5-backup` beside it. Paperly 0.8.0 then refuses that library. To go back, use the backup. Try U5 builds on a test profile first (`PAPERLY_TEST_PROFILE`).
 
@@ -18,6 +18,8 @@ U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for
 - U4: sheets and popovers instead of dialogs and message boxes, F2 to rename inline, a new-notebook row, dragging a note to a notebook, the Export sheet with a live preview, Note info, and a Settings page. Only Version preview (U6) still opens a classic dialog.
 - U5: the Study panel (Outline, Ribbons, Questions, and a card for marks that need placement), revision on the page with covered answers, and Review across notebooks from the sidebar.
 
+- U6 so far: Ctrl+V turns Markdown into headings, lists, quotes, code and marks, with an Undo toast; Ctrl+Shift+Alt+V pastes plain text.
+
 **Keys added in `chrome=new`:** Ctrl+K search, Ctrl+Shift+P commands, Ctrl+. selection actions, Ctrl+, Settings, Ctrl+Shift+N new note (Ctrl+N stays Quick Note), F6 to move between the sidebar, the list, the toolbar and the page. Typing `# `, `## `, `### `, `- `, `* ` or `> ` at the start of a paragraph, `**bold**`, `_italic_` or `==highlight==`, or ```` ``` ```` then Enter formats as you type; Ctrl+Z right after restores the characters. `/` at the start of a paragraph or after a space opens the slash menu.
 
 **Keys in revision and Review:** Space reveals, ← and → move between questions in revision, 1–4 grade in Review, E edits the question, Esc ends.
@@ -28,12 +30,13 @@ U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for
 
 - `src/win/theme`, `canvas`, `icons.h`, `commands`, `uia`: U0's shared pieces. Every command, including U3's ids 300–314, is in the `Commands` table.
 - `src/win/palette`, `reader`, `findbar`, `toast`: U1. `library_view` and the `Panels` model: U2.
-- `src/win/toolstrip` (a native Toolbar painted through Canvas), `formatbar`, `bubble`, `slash`: U3. `src/store/shortcuts` holds the typed shortcuts, the code language label and Copy as Markdown; `EditorDocument::convert` makes each shortcut one undo step.
+- `src/win/toolstrip` (a native Toolbar painted through Canvas), `formatbar`, `bubble`, `slash`: U3. `src/store/shortcuts` holds the typed shortcuts and the code language label; `EditorDocument::convert` makes each shortcut one undo step.
 - `src/win/sheet` (the panel, its message loop, confirm and prompt), `popovers`, `export_sheet`, `settings_view` and `preferences`: U4. `export.cpp` keeps the classic dialogs and the job functions both interfaces share.
 - `src/win/study_view` (the panel), `slips` (the covers and the revision bar) and `review_view` (the Review page): U5. `src/store/schedule` holds the scheduling and the due list; `Worker::review` is the queue for grades.
+- `src/store/markdown` holds both directions, Copy as Markdown and smart paste; `EditorDocument::reformat` makes the formatting its own undo step after the plain paste. `writeClipboard` marks Paperly's own copies (`ClipboardSource`): U6.
 - `src/win/main.cpp` wires it all in its `chrome=new` sections (`modernMessage`, `layoutModern`, `modernKeys`, `modernCommand` and the U3 functions).
 
-**Testing it.** `verify_x64.py` runs the UI journeys, including `ui_sheets.py` for U4 and `ui_study.py` for U5, listed under [Build and verify](#build-and-verify). On the harness's private window station `IsWindowVisible` is false for every window and `WM_PAINT` never arrives: check the `WS_VISIBLE` style, and time paints on a desktop of the interactive station.
+**Testing it.** `verify_x64.py` runs the UI journeys, including `ui_sheets.py` for U4, `ui_study.py` for U5 and `ui_paste.py` for U6, listed under [Build and verify](#build-and-verify). On the harness's private window station `IsWindowVisible` is false for every window and `WM_PAINT` never arrives: check the `WS_VISIBLE` style, and time paints on a desktop of the interactive station.
 
 ## Paperly 0.8.0 / Phase 8 / 18 December 2026
 

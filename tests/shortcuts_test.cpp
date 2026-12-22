@@ -1,6 +1,7 @@
 // U3 exit gate, model half: every typed shortcut is one undo step that restores the literal
 // characters and redo applies it again; nothing converts inside code; history limits hold.
 // Also checks Copy as Markdown and the code language label.
+#include "markdown.h"
 #include "shortcuts.h"
 
 #include <cstdio>
@@ -229,7 +230,7 @@ void checkMarkdown() {
                {Role::code}, {Role::code}, {Role::paragraph}});
     const auto all = markdown(doc, {0, static_cast<int>(doc.text().size())});
     const std::u16string expected = u"# Java Notes\n## Collections\n- List **keep**s order\n  - _nested_\n> A quote\n"
-                                    u"```\nint x = 1;\nreturn x;\n```\nEnd **star**";
+                                    u"```\nint x = 1;\nreturn x;\n```\nEnd \\*\\*star\\*\\*";
     require(all == expected, "whole note markdown:\n" + narrow(all) + "\nexpected\n" + narrow(expected));
     // Highlight markers are left out of code; a partial first line has no prefix.
     const auto part = markdown(doc, {14, 33});
@@ -237,7 +238,7 @@ void checkMarkdown() {
     require(markdown(doc, {3, 3}).empty(), "empty selection");
     // Overlapping spans nest.
     doc.reset(u"abcdef", {}, {{0, 4, SpanKind::strong, {}}, {2, 6, SpanKind::emphasis, {}}});
-    require(markdown(doc, {0, 6}) == u"**ab_cd**ef_", "overlapping spans: " + narrow(markdown(doc, {0, 6})));
+    require(markdown(doc, {0, 6}) == u"<strong>ab</strong><em><strong>cd</strong></em><em>ef</em>", "overlapping spans: " + narrow(markdown(doc, {0, 6})));
     doc.reset(u"def main():\n    print('hi')", {}, {}, {{Role::code}, {Role::code}});
     require(markdown(doc, {0, static_cast<int>(doc.text().size())}) == u"```python\ndef main():\n    print('hi')\n```", "fenced language");
     doc.reset(u"just text", {}, {}, {{Role::code}});

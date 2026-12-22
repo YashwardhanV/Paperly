@@ -134,7 +134,7 @@ void SettingsView::build() {
         const wchar_t* note;
     };
     constexpr Toggle toggles[]{
-        {settingsAutoformat, L"Format as you type", L"# heading, - list, > quote, ``` code. Ctrl+Z right after turns it back."},
+        {settingsAutoformat, L"Format as you type", L"# heading, - list, > quote, ``` code, also in pasted Markdown. Ctrl+Z right after turns it back."},
         {settingsHideToolbar, L"Hide the toolbar while typing", L"It comes back when you move the pointer or press Alt."},
         {settingsToolbar, L"Show the format toolbar", L"Paragraph style, bold, lists and paper above the page."},
         {settingsWrap, L"Word wrap", L"Long lines wrap at the edge of the page."},

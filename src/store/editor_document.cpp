@@ -1,4 +1,5 @@
 #include "editor_document.h"
+#include "document_store.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -18,7 +19,7 @@ bool betweenSurrogates(const std::u16string& text, int position) {
 
 std::size_t annotationBytes(const std::vector<Annotation>& annotations) {
     std::size_t bytes = annotations.capacity() * sizeof(Annotation);
-    for (const auto& a : annotations) bytes += a.label.capacity() + a.context.capacity() * sizeof(char16_t);
+    for (const auto& a : annotations) bytes += a.label.capacity() + a.review.due.capacity() + a.context.capacity() * sizeof(char16_t);
     return bytes;
 }
 
@@ -196,10 +197,28 @@ void EditorDocument::formatHistory(TextRange selection) {
 
 void EditorDocument::annotate(TextRange selection, std::size_t index, std::optional<Annotation> value) {
     if (index > annotations_.size() || (!value && index == annotations_.size())) return;
+    if (value && value->question && !value->review.key) value->review.key = newReviewKey();
     formatHistory(selection);
     if (!value) annotations_.erase(annotations_.begin() + index);
     else if (index == annotations_.size()) annotations_.push_back(std::move(*value));
     else annotations_[index] = std::move(*value);
+}
+
+bool EditorDocument::reviewed(const ReviewState& state) {
+    auto update = [&state](std::vector<Annotation>& annotations) {
+        for (auto& a : annotations) if (a.question && a.review.key == state.key) {
+            if (a.review.reviews < state.reviews) a.review = state;
+            return true;
+        }
+        return false;
+    };
+    const bool found = update(annotations_);
+    for (auto* history : {&undo_, &redo_}) for (auto& change : *history) {
+        historyBytes_ -= change.bytes();
+        update(change.annotations);
+        historyBytes_ += change.bytes();
+    }
+    return found;
 }
 
 bool EditorDocument::format(TextRange selection, BlockStyle value, bool setRole, bool setAlignment, int nest) {

@@ -85,6 +85,7 @@ def main():
             run(sys.executable, ROOT / "tests/ui_library.py", exe, evidence / "ui-library", *ui[:2])
             run(sys.executable, ROOT / "tests/ui_editor.py", exe, evidence / "ui-editor", *ui[:2])
             run(sys.executable, ROOT / "tests/ui_sheets.py", exe, evidence / "ui-sheets", "journey", "screens")
+            run(sys.executable, ROOT / "tests/ui_study.py", exe, evidence / "ui-study", "journey", "failures", "covers", "session", "screens")
             modes = ["surface", "session", "durability", "hotkey", "recovery", "large-note", "capture"]
             if qualify:
                 modes.append("performance")

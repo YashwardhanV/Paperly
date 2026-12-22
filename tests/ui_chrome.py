@@ -223,7 +223,7 @@ def seed_study(h, launch_first=True):
             ordinal = 0
             for question, total in ((0, ribbons), (1, questions)):
                 for _ in range(total):
-                    db.execute("INSERT INTO anchors VALUES(?,?,?,0,?,?,'')",
+                    db.execute("INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context) VALUES(?,?,?,0,?,?,'')",
                                (n, ordinal, base + 1, question, "Why?" if question else "Mark"))
                     ordinal += 1
             db.execute("""INSERT INTO revisions(note_id,revision,created_utc,title,body_utf8,caret_u16,first_visible_u16,

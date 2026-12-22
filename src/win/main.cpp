@@ -26,7 +26,11 @@
 #include "popovers.h"
 #include "export_sheet.h"
 #include "preferences.h"
+#include "review_view.h"
+#include "schedule.h"
 #include "settings_view.h"
+#include "slips.h"
+#include "study_view.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -282,8 +286,11 @@ private:
         auto& self = *reinterpret_cast<App*>(data);
         try {
             if (!self.replacing_) self.motion_.input(message);
+            if (self.revision_ && !self.replacing_) if (const auto done = self.revisionInput(message, wParam, lParam)) return *done;
             switch (message) {
             case WM_PAINT: {
+                // The covers go up before the control draws a line of text.
+                if (self.revision_ && !self.replacing_) self.coverAnswers();
                 const auto result = DefSubclassProc(window, message, wParam, lParam);
                 if (!self.replacing_) {
                     self.surface_.draw(window, self.document_);
@@ -558,10 +565,11 @@ private:
                 PostMessageW(window_, message, wParam, lParam);
                 return 0;
             }
-            if (message == WM_HOTKEY || static_cast<Launch>(wParam) == Launch::quick) closeSettings();
+            if (message == WM_HOTKEY || static_cast<Launch>(wParam) == Launch::quick) closePages();
             activate(message == WM_HOTKEY ? Launch::quick : static_cast<Launch>(wParam));
             return 0;
         case storageMessage: complete(worker_->receive()); return 0;
+        case reviewMessage: reviewsFailed(worker_->failedReviews()); return 0;
         case probeMessage:
             if (!wParam) createProbe();
             else if (probe_) for (WPARAM i = 0; i < wParam && i < 1000; ++i) repaintProbe();
@@ -920,7 +928,8 @@ private:
             [this](const char* mark) { trace_.mark(mark); },
             [this](NoteId note, const std::string& title) { renameFromList(note, title); },
             [this](NoteId book, const std::string& name) { nameBookFromList(book, name); },
-            [this](NoteId note, NoteId book) { moveFromList(note, book); }});
+            [this](NoteId note, NoteId book) { moveFromList(note, book); },
+            [this](bool focus) { openReview(focus); }});
         panels_.above = library_.handle();
         library_.update();
     }
@@ -947,6 +956,10 @@ private:
         library_.restyle();
         palette_.restyle();
         settings_.restyle();
+        study_.restyle();
+        slips_.restyle();
+        revisionBar_.restyle();
+        review_.restyle();
         findBar_.restyle();
         toast_.restyle();
         formatBar_.restyle();
@@ -1088,6 +1101,12 @@ private:
         }
         case WM_ACTIVATE:
             if (LOWORD(wParam) == WA_INACTIVE) closePopups();
+            else if (!quick_ && worker_ && library_.handle()) {
+                // Questions fall due at midnight.
+                auto today = dayStart(0, std::time(nullptr));
+                if (!dueDay_.empty() && dueDay_ != today && !panels_.blocked) panels_.refresh();
+                dueDay_ = std::move(today);
+            }
             return std::nullopt;
         case WM_MOVE:
         case WM_SIZE:
@@ -1130,6 +1149,7 @@ private:
             const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
             for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_})
                 if (button->draw(item, theme_, chromeFonts_)) return TRUE;
+            if (slips_.draw(item, theme_, chromeFonts_)) return TRUE;
             if (item.CtlID >= firstMarker && item.CtlID < firstMarker + 128) {
                 drawMarginChip(item, theme_, chromeFonts_, panels_.markerQuestion(item.CtlID), chipCanvas_);
                 return TRUE;
@@ -1155,6 +1175,9 @@ private:
             closePopups();
             return std::nullopt;
         case WM_COMMAND:
+            if (LOWORD(wParam) >= slipBase && lParam && HIWORD(wParam) != BN_CLICKED) return 0;
+            // Notifications from the page or the title are not commands: they must not end revision.
+            if (revision_ && lParam && HIWORD(wParam)) return 0;
             // Clicking into the page closes the library drawer.
             if (reinterpret_cast<HWND>(lParam) == editor_ && HIWORD(wParam) == EN_SETFOCUS && library_.drawerOpen) {
                 library_.drawerOpen = false;
@@ -1214,8 +1237,8 @@ private:
         const auto mode = library_.mode(width);
         if (!normal || mode != LibraryMode::drawer) library_.drawerOpen = false;
         const bool docked = normal && !libraryHidden_ && mode != LibraryMode::drawer;
-        // Settings takes the note list's place beside the sidebar.
-        const int left = docked ? (settingsOpen_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
+        // Settings, Review and revision mode take the note list's place beside the sidebar.
+        const int left = docked ? (settingsOpen_ || reviewOpen_ || revision_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
         if (docked) library_.place(0, band, left, height - band, mode);
         else if (normal && library_.drawerOpen) library_.place(0, band, std::min(dip(356), width - dip(40)), height - band, mode);
         else library_.place(0, 0, 0, 0, mode);
@@ -1226,10 +1249,15 @@ private:
         ShowWindow(searchPill_.handle(), pillShown ? SW_SHOWNA : SW_HIDE);
         if (pillShown) MoveWindow(searchPill_.handle(), (width - pill) / 2, dip(6), pill, dip(32), TRUE);
         panels_.top = band;
+        if (revision_) panels_.studying = true;
         panels_.layout(width, height, normal);
+        // Revision needs the page and the question together: in a narrow window the panel docks below.
+        const bool dock = revision_ && panels_.right && width - panels_.right - left < dip(310);
+        const int dockHeight = dock ? std::min(dip(studyDock), (height - band) * 3 / 5) : 0;
+        if (dock) panels_.right = 0;
         const int columnRight = width - panels_.right;
         const int column = std::max(0, columnRight - left);
-        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_;
+        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_ || reviewOpen_;
         ShowWindow(editor_, overlay ? SW_HIDE : SW_SHOWNA);
         const bool compact = column < dip(540);
         // Margin chips need 36 DIP to the left of the text; Study paper keeps a wide margin.
@@ -1239,8 +1267,9 @@ private:
         const int margin = left + gutter;
         const int right = left + column - gutter;
         marginRule_ = study && !theme_.contrast() ? RECT{margin - dip(3), band, margin - dip(2), height} : RECT{};
-        const bool toolbar = toolbarOn_ && !focus_ && !overlay;
-        const auto visible = [overlay](HWND child, bool show) { ShowWindow(child, (show && !overlay) ? SW_SHOWNA : SW_HIDE); };
+        const bool toolbar = toolbarOn_ && !focus_ && !overlay && !revision_;
+        const bool plain = !overlay && !revision_;
+        const auto visible = [plain](HWND child, bool show) { ShowWindow(child, (show && plain) ? SW_SHOWNA : SW_HIDE); };
         for (auto child : {inbox_, quickButton_, findButton_}) ShowWindow(child, SW_HIDE);
         const int headTop = band + dip(7), buttonHeight = dip(30);
         int x = columnRight - dip(12);
@@ -1272,7 +1301,7 @@ private:
         }
         visible(title_, !focus_ && !compact && !(toolbar && quick_));
         MoveWindow(title_, margin, band + dip(6), std::max(0, x - margin - dip(8)), dip(32), TRUE);
-        visible(status_, !focus_ || errorButtons_);
+        ShowWindow(status_, !overlay && (!focus_ || errorButtons_) ? SW_SHOWNA : SW_HIDE);
         int headerBottom = band + dip(focus_ ? 4 : 44);
         if (formatBar_.created()) {
             if (!toolbar) formatBar_.place(0, 0, 0, 0, false);
@@ -1281,9 +1310,13 @@ private:
             else formatBar_.place(margin, headerBottom, std::max(0, right - margin), dip(toolbarBand), true);
         }
         if (toolbar && !quick_) headerBottom += dip(toolbarBand);
+        if (revision_) {
+            headerBottom = band + dip(revisionBarHeight);
+            revisionBar_.place(left, band, column);
+        }
         if (findBar_.visible()) findBar_.place(left, headerBottom, column);
         const int top = headerBottom + findBar_.height();
-        const int footer = height - dip(focus_ && !errorButtons_ ? 4 : errorButtons_ && compact ? 84 : 44);
+        const int footer = height - dockHeight - dip(focus_ && !errorButtons_ ? 4 : errorButtons_ && compact ? 84 : 44);
         MoveWindow(editor_, margin, top, std::max(0, right - margin), std::max(0, footer - top - dip(4)), TRUE);
         const int errorSpace = errorButtons_ && !compact ? dip(182) : 0;
         MoveWindow(status_, margin, footer, std::max(0, right - margin - errorSpace), dip(42), TRUE);
@@ -1292,6 +1325,11 @@ private:
         MoveWindow(retry_, right - copyWidth - dip(6) - retryWidth, height - dip(40), retryWidth, buttonHeight, TRUE);
         toast_.place({left, band, columnRight, footer});
         if (settingsOpen_) settings_.place(left, band, width - left, height - band);
+        if (reviewOpen_) review_.place(left, band, width - left, height - band);
+        if (dock) study_.place(left, height - dockHeight, width - left, dockHeight, true);
+        else if (panels_.right) study_.place(columnRight, band, width - columnRight, height - band, false);
+        else study_.hide();
+        if (revision_) coverAnswers();
         updateMargin();
         queueCode(true);
         if (probe_) SetWindowPos(probe_, HWND_TOP, 0, std::max(0, height - dip(124)), dip(360), dip(124), SWP_NOACTIVATE);
@@ -1308,6 +1346,9 @@ private:
         }
         if (library_.ownsEdit(message.hwnd)) return library_.editKey(message);
         if (settingsOpen_ && settings_.keyboard(message)) return true;
+        if (reviewOpen_ && review_.keyboard(message)) return true;
+        if (revision_ && revisionKey(message)) return true;
+        if (study_.keyboard(message)) return true;
         if (message.message != WM_KEYDOWN) return false;
         const bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
         if (message.hwnd == editor_ && popupKey(message.wParam)) return true;
@@ -1346,12 +1387,13 @@ private:
     }
 
     bool modernCommand(UINT id) {
-        if (settingsOpen_) {
+        if (revision_ && revisionCommand(id)) return true;
+        if (settingsOpen_ || reviewOpen_) {
             switch (id) {
             case newPage: case rowNewNote: case openHit: case rowOpen: case rowRestore: case inboxCommand:
             case listDrawer: case findCommand: case focusCommand: case quickCommand: case exportCommand:
             case historyCommand: case studyPanel: case outline: case revisionMode:
-                closeSettings();
+                closePages();
                 break;
             default: break;
             }
@@ -1359,6 +1401,25 @@ private:
         if (id == settingsCommand) {
             if (settingsOpen_) closeSettings();
             else openSettings();
+            return true;
+        }
+        if (id == reviewCommand) {
+            if (reviewOpen_) closeReview();
+            else openReview(true);
+            return true;
+        }
+        if (id >= studyTabBase && id < studyTabBase + 3) {
+            study_.open(static_cast<StudyTab>(id - studyTabBase), document_);
+            return true;
+        }
+        if (id >= firstMarker && id < firstMarker + 128) {
+            const auto index = panels_.marker(id);
+            if (index >= 0 && !quick_) {
+                panels_.studying = true;
+                study_.select(index, document_);
+                resizePanels();
+                SetFocus(study_.list());
+            }
             return true;
         }
         if (id >= paperBase && id <= paperBase + 3) {
@@ -1482,7 +1543,7 @@ private:
 
     void openFromPalette(const Hit& hit) {
         if (quick_) return;
-        closeSettings();
+        closePages();
         if (switching() && !lastError_) {
             if (!navigationInput_.empty()) return;
             loadId_ = hit.note;
@@ -1509,7 +1570,7 @@ private:
 
     void openNotebook(NoteId id) {
         if (quick_) return;
-        closeSettings();
+        closePages();
         panels_.selectBook(id);
         libraryHidden_ = false;
         RECT area{};
@@ -1540,10 +1601,11 @@ private:
             areas.push_back(library_.list());
         }
         if (formatBar_.created() && shownStyle(formatBar_.handle()) && shownStyle(editor_)) areas.push_back(formatBar_.toolbar());
-        if (shownStyle(editor_)) areas.push_back(editor_);
-        if (panels_.right) areas.push_back(panels_.item(marksList));
+        if (shownStyle(editor_) && !revision_) areas.push_back(editor_);
+        if (reviewOpen_) areas.push_back(review_.handle());
+        if (study_.created() && shownStyle(study_.handle())) areas.push_back(study_.target());
         if (areas.empty()) return;
-        const auto focus = GetFocus();
+        const auto focus = study_.hasFocus() ? study_.target() : reviewOpen_ && review_.hasFocus() ? review_.handle() : GetFocus();
         auto i = static_cast<std::size_t>(std::ranges::find(areas, focus) - areas.begin());
         if (i == areas.size()) {
             const auto editor = std::ranges::find(areas, editor_);
@@ -1552,6 +1614,7 @@ private:
         const auto next = areas[(i + (backward ? areas.size() - 1 : 1)) % areas.size()];
         if (next == library_.list()) library_.focusList();
         else if (next == formatBar_.toolbar()) formatBar_.focus();
+        else if (reviewOpen_ && next == review_.handle()) review_.focus();
         else SetFocus(next);
     }
 
@@ -1854,6 +1917,7 @@ private:
 
     void openSettings() {
         if (quick_ || composing_) return;
+        closePages();
         ensureSettings();
         if (palette_.isOpen()) palette_.close();
         closePopups();
@@ -1877,6 +1941,416 @@ private:
         if (shownStyle(editor_)) SetFocus(editor_);
         trace_.mark("SettingsClosed");
     }
+
+    // ---- chrome=new U5: the Study panel, revision in place and Review ---------------------------
+    struct Revision {
+        struct Item {
+            std::wstring prompt;
+            int start{}, end{};  // The answer: a paragraph, or a whole block of code.
+            bool last{}, revealed{};
+        };
+        std::vector<Item> items;
+        std::size_t current{};
+        bool panel{};  // The Study panel was already open.
+    };
+
+    void closePages() {
+        endRevision();
+        closeSettings();
+        closeReview();
+    }
+
+    void indicateMarks() {
+        panels_.indicate(document_);
+        if (modern() && panels_.studying && study_.created()) study_.refresh(document_);
+    }
+
+    void ensureStudy() {
+        if (study_.created()) return;
+        study_.create(window_, theme_, chromeFonts_, StudyView::Host{
+            [this](UINT id) { command(id); },
+            [this](UINT id, int value, bool outline) { studyMark(id, value, outline); },
+            [this](int index) { showQuestion(static_cast<std::size_t>(index)); }});
+    }
+
+    void studyMark(UINT id, int value, bool outline) {
+        if (!editable_ || composing_ || revision_ || session_.pending() != Action::none) return;
+        if (outline) return jump(value);
+        if (value < 0 || static_cast<std::size_t>(value) >= document_.annotations().size()) return;
+        const auto index = static_cast<std::size_t>(value);
+        auto mark = document_.annotations()[index];
+        if (id == gotoMark) {
+            if (mark.at >= 0) jump(mark.at);
+            else status(L"Place the caret in the answer paragraph and choose Reattach to caret.");
+            return;
+        }
+        const auto range = selection();
+        if (id == StudyView::renameMark) {
+            const auto draft = note_.draft;
+            const auto label = askText(mark.question ? L"Edit question" : L"Rename ribbon", mark.question ? L"Question" : L"Ribbon name (optional)",
+                                       mark.label, !mark.question, 512);
+            if (!label || *label == mark.label || draft != note_.draft || !editable_ || index >= document_.annotations().size()) return;
+            mark.label = *label;
+        } else if (id == reattach) {
+            mark.at = range.start;
+            mark.context.clear();
+        }
+        document_.annotate(range, index, id == removeMark ? std::nullopt : std::optional(mark));
+        changed();
+        status(id == removeMark ? (mark.question ? L"Question removed. Ctrl+Z in the note brings it back." : L"Ribbon removed. Ctrl+Z in the note brings it back.") :
+               id == reattach ? L"Reattached to the paragraph at the caret" : L"Saved the new wording");
+        SetFocus(study_.list());
+    }
+
+    void beginRevision() {
+        if (quick_ || revision_) return;
+        Revision next;
+        const auto& styles = document_.styles();
+        for (const auto& a : document_.annotations()) {
+            if (!a.question || a.at < 0) continue;
+            auto first = document_.blockAt(a.at), last = first;
+            if (styles[first].role == Role::code) {
+                while (first > 0 && styles[first - 1].role == Role::code) --first;
+                while (last + 1 < styles.size() && styles[last + 1].role == Role::code) ++last;
+            }
+            next.items.push_back({fromUtf8(a.label), document_.start(first), document_.start(last + 1), last + 1 == styles.size(), false});
+        }
+        if (focus_) toggleFocus();
+        ensureStudy();
+        if (next.items.empty()) {
+            panels_.studying = true;
+            study_.open(StudyTab::questions, document_);
+            resizePanels();
+            SetFocus(study_.list());
+            status(L"Add or reattach a question to begin.");
+            return;
+        }
+        std::ranges::stable_sort(next.items, {}, &Revision::Item::start);
+        next.panel = panels_.studying;
+        if (findBar_.visible()) findBar_.close();
+        closePopups();
+        motion_.stop("revision");
+        library_.drawerOpen = false;
+        library_.aside(revisionMode);
+        slips_.create(window_);
+        revisionBar_.create(window_, theme_, chromeFonts_, [this] { endRevision(); });
+        revision_ = std::move(next);
+        enableEditing(editable_);
+        showCard();
+        const auto anchor = topAnchor(editor_);
+        layout();
+        restoreAnchor(editor_, anchor);
+        queueCode(true);
+        SetFocus(study_.revealButton());
+        showQuestion(0);
+        trace_.mark("RevisionBegin");
+    }
+
+    void endRevision() {
+        if (!revision_) return;
+        const bool panel = revision_->panel;
+        const bool focused = study_.hasFocus() || GetFocus() == revisionBar_.endButton() || GetFocus() == editor_;
+        revision_.reset();
+        slips_.hide();
+        revisionBar_.hide();
+        library_.aside(0);
+        panels_.studying = panel;
+        study_.endRevision(document_);
+        enableEditing(editable_);
+        const auto anchor = topAnchor(editor_);
+        layout();
+        restoreAnchor(editor_, anchor);
+        InvalidateRect(editor_, nullptr, TRUE);
+        queueCode(true);
+        if (focused) SetFocus(editor_);
+        trace_.mark("RevisionEnd");
+    }
+
+    void showCard() {
+        RevisionCard card;
+        for (const auto& item : revision_->items) card.rows.push_back({item.prompt, item.revealed});
+        card.current = revision_->current;
+        card.shown = revision_->items[revision_->current].revealed;
+        study_.revise(card);
+    }
+
+    // Puts the slips over every answer that is not on show. Two questions can share a paragraph:
+    // it is open while one of them is revealed and current, or once all of them are.
+    void coverAnswers() {
+        if (!revision_) return;
+        const auto& items = revision_->items;
+        const auto& now = items[revision_->current];
+        std::vector<Slip> covers;
+        for (std::size_t i = 0; i < items.size();) {
+            const auto first = i;
+            bool all = true;
+            for (; i < items.size() && items[i].start == items[first].start; ++i) all = all && items[i].revealed;
+            const bool current = revision_->current >= first && revision_->current < i;
+            if (all || (current && now.revealed)) continue;
+            const auto& item = items[current ? revision_->current : first];
+            covers.push_back({item.start, item.end, item.last, static_cast<int>(current ? revision_->current : first), current, item.prompt});
+        }
+        if (slips_.sync(editor_, covers, surface_.zoom, static_cast<int>(GetDpiForWindow(window_)))) return;
+        ShowWindow(editor_, SW_HIDE);
+        endRevision();
+        status(L"Revision stopped because an answer could not be covered.");
+    }
+
+    // Moves the page without drawing between the scroll and the new place of the slips.
+    template<class Move>
+    LRESULT quietly(Move&& move) {
+        SendMessageW(editor_, WM_SETREDRAW, FALSE, 0);
+        const LRESULT result = move();
+        SendMessageW(editor_, WM_SETREDRAW, TRUE, 0);
+        coverAnswers();
+        InvalidateRect(editor_, nullptr, TRUE);
+        return result;
+    }
+
+    void showQuestion(std::size_t index) {
+        if (!revision_ || index >= revision_->items.size()) return;
+        revision_->current = index;
+        showCard();
+        const auto& item = revision_->items[index];
+        quietly([&] {
+            RECT view{};
+            GetClientRect(editor_, &view);
+            POINTL at{};
+            SendMessageW(editor_, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&at), item.start);
+            if (at.y < 0 || at.y > view.bottom * 2 / 3) {
+                const auto line = SendMessageW(editor_, EM_EXLINEFROMCHAR, 0, item.start);
+                const auto top = SendMessageW(editor_, EM_GETFIRSTVISIBLELINE, 0, 0);
+                SendMessageW(editor_, EM_LINESCROLL, 0, std::max<LRESULT>(0, line - 2) - top);
+            }
+            return LRESULT{};
+        });
+        trace_.mark("RevisionQuestion");
+    }
+
+    void revealQuestion() {
+        auto& item = revision_->items[revision_->current];
+        if (!item.revealed) {
+            item.revealed = true;
+            showCard();
+            coverAnswers();
+            InvalidateRect(editor_, nullptr, TRUE);
+            const auto text = document_.text().substr(static_cast<std::size_t>(item.start),
+                std::min<std::size_t>(1000, static_cast<std::size_t>(item.end - item.start)));
+            announce(study_.revealButton(), (L"Answer: " + std::wstring(text.begin(), text.end())).c_str());
+            trace_.mark("RevisionReveal");
+        } else if (revision_->current + 1 < revision_->items.size()) showQuestion(revision_->current + 1);
+        else endRevision();
+    }
+
+    bool revisionKey(const MSG& message) {
+        if (message.message != WM_KEYDOWN || GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) return false;
+        if (message.wParam == VK_ESCAPE) {
+            endRevision();
+            return true;
+        }
+        const auto focus = GetFocus();
+        const bool here = focus == editor_ || focus == window_ || focus == study_.revealButton() || focus == study_.list() || !focus;
+        if (!here && !(study_.hasFocus() && message.wParam != VK_SPACE)) return false;
+        const auto count = revision_->items.size(), at = revision_->current;
+        switch (message.wParam) {
+        case VK_SPACE:
+            if (!(message.lParam & (1 << 30))) revealQuestion();
+            return true;
+        case VK_LEFT: showQuestion((at + count - 1) % count); return true;
+        case VK_RIGHT: showQuestion((at + 1) % count); return true;
+        default: return false;
+        }
+    }
+
+    // True when revision mode handled the command. Anything that needs the page back ends it first.
+    bool revisionCommand(UINT id) {
+        const auto count = revision_->items.size(), at = revision_->current;
+        if (id >= slipBase) {
+            const auto question = slips_.question(id);
+            if (question < 0) return true;
+            if (static_cast<std::size_t>(question) == at) revealQuestion();
+            else showQuestion(static_cast<std::size_t>(question));
+            SetFocus(study_.revealButton());
+            return true;
+        }
+        if (id >= firstMarker && id < firstMarker + 128) return true;
+        if ((id >= roleBase && id <= roleBase + 6) || (id >= alignBase && id <= unnestCommand) ||
+            (id >= italicCommand && id <= highlightCommand)) id = undoCommand;
+        switch (id) {
+        case studyReveal: revealQuestion(); return true;
+        case studyBack: showQuestion((at + count - 1) % count); return true;
+        case studyForward: showQuestion((at + 1) % count); return true;
+        case revisionMode:
+        case panelClose: endRevision(); return true;
+        case undoCommand: case redoCommand: case cutCommand: case copyCommand: case pasteCommand: case pasteCode:
+        case ribbon: case question: case dateCommand: case copyMarkdown: case copyCodeCommand:
+            status(L"End revision to work on the page.");
+            return true;
+        case saveCommand: case retryCommand: case copyFileCommand: case exitCommand: case zoomIn: case zoomOut: case zoomReset:
+        case systemTheme: case lightTheme: case darkTheme: case paletteCommand: case commandPalette: case searchLibrary:
+        case leaveCommand: case toggleSidebar: case hotkeyDefault: case hotkeyAlternate: case hotkeyOff:
+            return false;
+        default:
+            if (id >= motionBase && id <= motionBase + 3) return false;
+            endRevision();
+            return false;
+        }
+    }
+
+    // The editor during revision: it scrolls, and nothing else.
+    std::optional<LRESULT> revisionInput(UINT message, WPARAM wParam, LPARAM lParam) {
+        switch (message) {
+        case WM_SETFOCUS:
+            // Keep the caret, and a screen reader following it, out of the covered text.
+            DefSubclassProc(editor_, message, wParam, lParam);
+            if (const auto button = study_.revealButton(); shownStyle(button)) SetFocus(button);
+            return 0;
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+            SetFocus(study_.revealButton());
+            return 0;
+        case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: case WM_CONTEXTMENU: case WM_MOUSEMOVE:
+            return 0;
+        case WM_MOUSEWHEEL: {
+            if (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL) return std::nullopt;
+            UINT lines = 3;
+            SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+            wheel_ += GET_WHEEL_DELTA_WPARAM(wParam) * static_cast<int>(std::min(lines, 20u));
+            const int step = wheel_ / WHEEL_DELTA;
+            wheel_ -= step * WHEEL_DELTA;
+            if (step) quietly([&] { return SendMessageW(editor_, EM_LINESCROLL, 0, -step); });
+            return 0;
+        }
+        case WM_VSCROLL:
+            return quietly([&] { return DefSubclassProc(editor_, message, wParam, lParam); });
+        default: return std::nullopt;
+        }
+    }
+
+    // Review: every due question, one at a time, across notebooks.
+    void openReview(bool focus) {
+        if (quick_) return;
+        if (reviewOpen_) {
+            if (focus) review_.focus();
+            return;
+        }
+        if (!editable_ || composing_ || loading_ || session_.pending() != Action::none) {
+            status(L"Wait for the current note to finish, then open Review again.");
+            return;
+        }
+        if (focus_) toggleFocus();
+        if (library_.drawerOpen) focus = true;
+        closePages();
+        if (!review_.created()) review_.create(window_, theme_, chromeFonts_, ReviewView::Host{
+            [this](unsigned limit) { return dueQuestions(preferences_.parent_path(), limit, std::time(nullptr)); },
+            [this](NoteId note, std::int64_t key) { return reviewAnswer(preferences_.parent_path(), note, key); },
+            [this](const DueQuestion& q, const ReviewState& state) { gradeQuestion(q, state); },
+            [this](const DueQuestion& q) { return rewordQuestion(q); },
+            [this](const DueQuestion& q) { openQuestion(q); },
+            [this] { closeReview(); },
+            [this](const char* mark) { trace_.mark(mark); }});
+        if (palette_.isOpen()) palette_.close();
+        closePopups();
+        if (findBar_.visible()) findBar_.close();
+        reviewOpen_ = true;
+        reviewFocus_ = focus;
+        library_.drawerOpen = false;
+        panels_.studying = false;
+        library_.aside(reviewCommand);
+        // Questions added a moment ago count too: save first when the note has changes.
+        if (session_.dirty() || working_) {
+            reviewWaiting_ = true;
+            if (!working_) flush();
+            if (errorButtons_ || !working_) startReview();
+        } else startReview();
+    }
+
+    void startReview() {
+        reviewWaiting_ = false;
+        if (!reviewOpen_) return;
+        try {
+            review_.start();
+        } catch (...) {
+            closeReview();
+            status(L"Review could not read the library. Try again.");
+            return;
+        }
+        review_.show(true);
+        layout();
+        if (reviewFocus_) review_.focus();
+        trace_.mark("ReviewOpen");
+    }
+
+    void closeReview() {
+        if (!reviewOpen_) return;
+        reviewOpen_ = reviewWaiting_ = false;
+        const bool focused = review_.hasFocus();
+        review_.show(false);
+        library_.aside(0);
+        layout();
+        if (focused && shownStyle(editor_)) SetFocus(editor_);
+        if (!panels_.blocked) panels_.refresh();
+        trace_.mark("ReviewClosed");
+    }
+
+    void gradeQuestion(const DueQuestion& q, const ReviewState& state) {
+        if (q.note == note_.id) {
+            document_.reviewed(state);
+            for (auto& a : note_.annotations) if (a.review.key == state.key) a.review = state;
+        }
+        panels_.page.due = std::max(0, panels_.page.due - 1);
+        library_.dueChanged();
+        worker_->review({q.note, state, {}});
+    }
+
+    std::optional<std::string> rewordQuestion(const DueQuestion& q) {
+        const auto wording = askText(L"Edit question", L"Question", q.prompt, false, 512);
+        if (!wording || *wording == q.prompt || !reviewOpen_) return std::nullopt;
+        if (q.note != note_.id) {
+            worker_->review({q.note, q.review, *wording});
+            return wording;
+        }
+        const auto& marks = document_.annotations();
+        const auto found = std::ranges::find_if(marks, [&](const Annotation& a) { return a.review.key == q.review.key; });
+        if (found == marks.end() || !editable_) return std::nullopt;
+        auto mark = *found;
+        mark.label = *wording;
+        document_.annotate(selection(), static_cast<std::size_t>(found - marks.begin()), mark);
+        changed();
+        return wording;
+    }
+
+    void openQuestion(const DueQuestion& q) {
+        closeReview();
+        openKey_ = q.review.key;
+        Hit hit;
+        hit.note = q.note;
+        const bool here = q.note == note_.id;
+        openFromPalette(hit);
+        if (here || !destination_) locateQuestion();
+    }
+
+    // After Open note in Review: the question's paragraph.
+    void locateQuestion() {
+        const auto key = std::exchange(openKey_, 0);
+        if (!key) return;
+        for (const auto& a : document_.annotations()) if (a.review.key == key && a.at >= 0) return jump(a.at);
+    }
+
+    void reviewsFailed(const std::vector<ReviewJob>& jobs) {
+        if (jobs.empty()) return;
+        bool grades{};
+        for (const auto& job : jobs) {
+            if (job.prompt) continue;
+            grades = true;
+            ++panels_.page.due;
+            if (reviewOpen_) review_.failed(job.review.key);
+        }
+        library_.dueChanged();
+        const auto text = grades ? L"The last grade was not saved. The question will come again." : L"The question's new wording was not saved.";
+        toast_.show(text, L"Close", 0);
+        announce(window_, text, Urgency::important);
+    }
+
 
     // chrome=new: the Export sheet, after the save barrier as the classic dialog.
     void exportFromSheet() {
@@ -1945,7 +2419,7 @@ private:
 
     void enableEditing(bool allowed) {
         editable_ = allowed;
-        SendMessageW(editor_, EM_SETREADONLY, !allowed, 0);
+        SendMessageW(editor_, EM_SETREADONLY, !allowed || revision_, 0);
     }
 
     void ready(bool capture) {
@@ -2438,6 +2912,14 @@ private:
         if (id == studyPanel || id == outline) {
             if (focus_) toggleFocus();
             panels_.drawer = false;
+            if (modern()) {
+                panels_.studying = true;
+                ensureStudy();
+                study_.open(id == outline ? StudyTab::outline : study_.tab() == StudyTab::outline ? StudyTab::questions : study_.tab(), document_);
+                resizePanels();
+                SetFocus(study_.list());
+                return;
+            }
             panels_.study(document_,id == outline);
             resizePanels();
             SetFocus(panels_.item(marksList));
@@ -2473,6 +2955,7 @@ private:
             changed();
             return;
         }
+        if (id == revisionMode && modern()) return beginRevision();
         if (id == revisionMode) {
             ShowWindow(editor_,SW_HIDE);
             review(window_,document_);
@@ -2795,7 +3278,7 @@ private:
     }
 
     void changed() {
-        if (!quick_) panels_.indicate(document_);
+        if (!quick_) indicateMarks();
         updateMargin();
         // A code block's label follows its text.
         if (modern()) queueCode(false);
@@ -3114,6 +3597,8 @@ private:
             failedWork_ = std::move(result.retry);
             failedTargeted_ = targeted;
             status(copySavedGeneration_ == session_.generation() ? recoveredCopyStatus : problemText(*result.error));
+            // Review was waiting for this save: the page, with Retry, matters more.
+            if (reviewWaiting_) closeReview();
             errorActions(true);
             if (conflict_) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
             if (result.operation != Operation::load) enableEditing(true);
@@ -3178,6 +3663,7 @@ private:
             resumePending_ = loadId_ != 0 && note_.id != 0;
             ready(false);
             if (destination_) locateHit();
+            locateQuestion();
             motion_.present(note_.id);
             if (!navigationInput_.empty()) {
                 auto input = std::exchange(navigationInput_, {});
@@ -3278,6 +3764,7 @@ private:
             return;
         }
         if (working_) return;
+        if (reviewWaiting_ && !session_.dirty()) startReview();
         if (session_.needsFlush()) flush();
         else if (saving && session_.dirty()) {
             SetTimer(window_, saveTimer, 1, nullptr);
@@ -3290,6 +3777,7 @@ private:
     }
 
     void replace(const std::optional<Note>& note) {
+        endRevision();
         note_ = note.value_or(Note{});
         resumePending_ = false;
         checkpointEdit_ = {};
@@ -3298,7 +3786,7 @@ private:
         const auto logical = fromUtf8(note_.body);
         document_.reset(codeUnits(logical), note_.blocks, note_.spans, note_.styles, note_.annotations);
         manualTitle_ = note_.manualTitle;
-        if (!quick_) panels_.indicate(document_);
+        if (!quick_) indicateMarks();
         updateMargin();
         inlineMask_ = 0;
         appearance_ = note_.appearance;
@@ -3419,6 +3907,7 @@ private:
             previousDefaults_ = defaults_;
             previousNote_ = note_;
             defaults_ = inboxDefaults_;
+            closePages();
             panels_.studying = panels_.drawer = false;
             quick_ = true;
             replace(std::nullopt);
@@ -4164,7 +4653,7 @@ private:
         codeQueued_ = false;
         const auto& styles = document_.styles();
         std::vector<std::pair<std::size_t, std::size_t>> runs;
-        if (!focus_ && !replacing_ && shownStyle(editor_) && !styles.empty()) {
+        if (!focus_ && !revision_ && !replacing_ && shownStyle(editor_) && !styles.empty()) {
             const auto add = [&](std::size_t block) {
                 if (block >= styles.size() || styles[block].role != Role::code) return;
                 auto first = block, last = block;
@@ -4368,6 +4857,16 @@ private:
     UINT hotkey_{hotkeyOff};
     SettingsView settings_;
     bool settingsOpen_{};
+    StudyView study_;
+    Slips slips_;
+    RevisionBar revisionBar_;
+    std::optional<Revision> revision_;
+    ReviewView review_;
+    bool reviewOpen_{}, reviewWaiting_{};
+    std::int64_t openKey_{};
+    std::string dueDay_;
+    int wheel_{};
+    bool reviewFocus_{};
     publishing::Export export_;
     std::filesystem::path exported_;
     std::filesystem::path pendingFile_;

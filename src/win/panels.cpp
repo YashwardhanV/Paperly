@@ -220,7 +220,7 @@ void Panels::layout(int width, int height, bool normal) {
     const bool showStudy = normal && studying;
     const bool show = navigation && normal && (drawer || (sidebar && width >= d(720))) && (!showStudy || width >= d(1000));
     for (auto child : navigation_) ShowWindow(child,show ? SW_SHOWNA : SW_HIDE);
-    for (auto child : study_) ShowWindow(child,showStudy ? SW_SHOWNA : SW_HIDE);
+    for (auto child : study_) ShowWindow(child,showStudy && navigation ? SW_SHOWNA : SW_HIDE);
     auto place = [&](UINT id, int x, int y, int w, int h) { MoveWindow(item(id),x,y,w,h,TRUE); };
     if (show) {
         left = d(232);
@@ -243,6 +243,10 @@ void Panels::layout(int width, int height, bool normal) {
         place(hideLibrary,x+w-d(76),bottom,d(76),row);
     }
     if (showStudy) {
+        if (!navigation) {
+            right = std::min(d(320),width);  // chrome=new draws StudyView here (U5).
+            return;
+        }
         right = d(192);
         int x = width - right + d(6), w = right - d(14), half = (w-d(4))/2;
         place(studyInfo,x,top+d(10),w,d(29));
@@ -679,7 +683,7 @@ void Panels::indicate(const EditorDocument& doc) {
     const auto count = doc.annotations().size();
     const auto name = count ? L"Study (" + std::to_wstring(count) + L")" : L"Study";
     SetWindowTextW(GetDlgItem(owner_,studyPanel),name.c_str());
-    if (studying) study(doc,showingOutline);
+    if (studying && navigation) study(doc,showingOutline);
 }
 
 void Panels::study(const EditorDocument& doc, bool headings) {

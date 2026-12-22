@@ -17,7 +17,7 @@ The screens are on the design canvas: [Paperly UI/UX redesign](https://claude.ai
 **What stays**
 
 - Rich Edit, `editor_document`, the semantic undo history and the save barrier.
-- SQLite and the store worker. Schema v5 stays until one v6 migration in U5.
+- SQLite and the store worker. The schema has been v6 since U5, the rebuild's only migration.
 - The export helpers (`pdf.exe`, `epub`, `txt`), the motion overlay, activation and the global hotkey.
 - The §13 palette, which is already good. The redesign adds an accent colour and a few surface tones.
 
@@ -279,10 +279,21 @@ U5 moves revision onto the page itself and adds spaced review, so questions come
 
 **Exit gate**
 
-- [ ] `migration_test.cpp` upgrades every v1–v5 fixture to v6, verifies the `.v5-backup`, and refuses a newer schema as today.
-- [ ] Review state survives question edits, detach, reattach, undo, version restore, Trash and restore.
-- [ ] Deleting a question removes its review row; exports are unchanged.
-- [ ] A 200-question review session holds the typing and memory budgets; no answer text is ever drawn before Reveal.
+- [x] `migration_test.cpp` upgrades every v1–v5 fixture to v6, verifies the `.v5-backup`, and refuses a newer schema as today.
+- [x] Review state survives question edits, detach, reattach, undo, version restore, Trash and restore.
+- [x] Deleting a question removes its review row; exports are unchanged.
+- [x] A 200-question review session holds the typing and memory budgets; no answer text is ever drawn before Reveal.
+
+**Status (22 December 2026).** U5 is built on `ui/u5-study-review`. The desktop checks (Narrator during revision and Review, high contrast, scaling) are open in [TODO](../TODO.md#ui-rebuild--plan); evidence is in [progress](../PROGRESS.md#ui-u5). Deviations:
+
+- Each question has a stable `review_key`. Undo, redo and version restore bring back text and marks but never take back a grade: the state with more reviews wins.
+- Slips are opaque child windows above the editor, not a drawing in the motion overlay. They are placed before each editor paint, and revision ends if one cannot be made.
+- The note list steps aside during revision, because its snippets can show an answer. In a narrow window the Study panel docks under the page.
+- Never-reviewed questions are due at once, after the overdue ones. First intervals are 1, 2, 3 and 6 days for Again, Hard, Good and Easy.
+- Again and Hard use fixed steps on the first review; Easy also raises ease by 0.1.
+- Review reads an answer from the library only when it is revealed. A code answer is its whole code block.
+- Grades are saved in a queue of their own, so they never wait for the editor's save. A grade that fails to save brings its question back.
+- Classic keeps its Revision mode dialog (`IDD_REVIEW`) until U7. The Ribbons and Today rows wait for U6.
 
 ## Phase U6 · New features
 
@@ -351,6 +362,7 @@ ALTER TABLE notes ADD COLUMN pinned_utc TEXT;            -- NULL = not pinned
 CREATE INDEX notes_pinned ON notes(notebook_id, pinned_utc) WHERE pinned_utc IS NOT NULL;
 
 -- Spaced review (U5): stored on the anchor row so it moves with the question
+ALTER TABLE anchors ADD COLUMN review_key INTEGER NOT NULL DEFAULT 0;  -- stable identity of a question
 ALTER TABLE anchors ADD COLUMN due_utc TEXT;              -- NULL = never reviewed
 ALTER TABLE anchors ADD COLUMN interval_days REAL NOT NULL DEFAULT 0;
 ALTER TABLE anchors ADD COLUMN ease REAL NOT NULL DEFAULT 2.5;
@@ -358,14 +370,16 @@ ALTER TABLE anchors ADD COLUMN reviews INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE anchors ADD COLUMN lapses INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX anchors_due ON anchors(due_utc) WHERE question = 1;
 
--- Note links (U6): spans.kind has CHECK(kind BETWEEN 0 AND 3), so rebuild the table
--- with CHECK(kind BETWEEN 0 AND 4); kind 4 = link, value = target note id as text.
-CREATE INDEX spans_link ON spans(value) WHERE kind = 4;
+-- Grades travel with each saved version
+ALTER TABLE revisions ADD COLUMN review TEXT NOT NULL DEFAULT '';
+
+-- Note links (U6): kind 3 is already SpanKind::link, so the table is not rebuilt.
+CREATE INDEX spans_link ON spans(value) WHERE kind = 3;
 
 -- Checklists (U6): no change. blocks.kind TEXT gains 'task'; done state in attr_json {"done":true}.
 ```
 
-The save path rewrites anchor rows from `EditorDocument`, so the review columns must travel through the in-memory annotation struct and the `revisions.annotations` text, or a save will reset them. U5’s exit gate checks this.
+The save path rewrites anchor rows from `EditorDocument`, so the review columns travel through the in-memory annotation struct and the `revisions.review` text, or a save will reset them. U5’s exit gate checks this.
 
 **Risks**
 

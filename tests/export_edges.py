@@ -33,7 +33,7 @@ def check(h, checker):
     h.close(app,f)
     print("Save error blocks export, Retry exports the acknowledged text.")
     with closing(sqlite3.connect(h.database)) as db, db:
-        db.execute("INSERT INTO anchors VALUES(1,0,NULL,0,1,'Detached question','context')")
+        db.execute("INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context) VALUES(1,0,NULL,0,1,'Detached question','context')")
         db.execute("""INSERT INTO notes(id,notebook_id,client_draft_id,derived_title,rev,last_batch_id,activity,sort_key)
                       VALUES(2,1,'other','Long chapter',1,'test',0,2048)""")
         parts = ["My heading","item","subitem","quote","x = 1\t # "+("abc"*3000),"𠀀"]

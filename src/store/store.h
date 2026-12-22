@@ -34,6 +34,10 @@ public:
     void emptyTrash();
     // Deletes one note in Trash permanently.
     void purge(NoteId note);
+    // Records a grade without a new revision. False when the question is gone or has a newer grade.
+    bool grade(NoteId note, const ReviewState& state);
+    // Changes a question's prompt in a note that is not open in the editor.
+    void rewordQuestion(NoteId note, std::int64_t key, const std::string& prompt);
     void backup(const std::filesystem::path& destination);
     static void restore(const std::filesystem::path& directory, const std::filesystem::path& source);
 

@@ -2,7 +2,9 @@
 #include "export.h"
 #include "text.h"
 
+#include <iterator>
 #include <memory>
+#include <utility>
 
 namespace paperly {
 Worker::Worker(HWND window, std::wstring profile)
@@ -33,17 +35,55 @@ Completion Worker::receive() {
     return result;
 }
 
+void Worker::review(ReviewJob job) {
+    {
+        const std::lock_guard lock(mutex_);
+        reviews_.push_back(std::move(job));
+    }
+    ready_.notify_one();
+}
+
+std::vector<ReviewJob> Worker::failedReviews() {
+    const std::lock_guard lock(mutex_);
+    return std::exchange(failed_, {});
+}
+
 void Worker::run(HWND window, const std::wstring& profile) {
     std::unique_ptr<Store> store;
     bool cleaned=false;
     for (;;) {
         Work request;
+        std::vector<ReviewJob> reviews;
         {
             std::unique_lock lock(mutex_);
-            ready_.wait(lock, [this] { return stopping_ || work_.has_value(); });
-            if (stopping_) return;
-            request = std::move(work_.value());
-            work_.reset();
+            ready_.wait(lock, [this] { return stopping_ || work_.has_value() || !reviews_.empty(); });
+            reviews.swap(reviews_);
+            if (reviews.empty()) {
+                if (stopping_) return;
+                request = std::move(work_.value());
+                work_.reset();
+            }
+        }
+        if (!reviews.empty()) {
+            // Grades given just before closing are written too: the loop ends when none are left.
+            std::vector<ReviewJob> failed;
+            for (auto& job : reviews) {
+                try {
+                    if (!store) store = std::make_unique<Store>(dataDirectory(profile));
+                    if (job.prompt) store->rewordQuestion(job.note, job.review.key, *job.prompt);
+                    else store->grade(job.note, job.review);
+                } catch (...) {
+                    failed.push_back(std::move(job));
+                }
+            }
+            if (!failed.empty()) {
+                {
+                    const std::lock_guard lock(mutex_);
+                    failed_.insert(failed_.end(), std::make_move_iterator(failed.begin()), std::make_move_iterator(failed.end()));
+                }
+                PostMessageW(window, reviewMessage, 0, 0);
+            }
+            continue;
         }
         Completion result;
         result.operation = request.operation;

@@ -60,6 +60,7 @@ enum class ButtonLook : unsigned char {
     toggle,    // A 40x22 switch; the label is drawn by the container.
     check,     // A check box and its label.
     card,      // A choice card: label in semibold, hint below it.
+    suggested, // A card with an accent ring that is not a checked state: Good in Review.
 };
 
 // The track behind a segmented control's choices.

@@ -238,7 +238,7 @@ std::filesystem::path chooseBackupFile(HWND owner, bool restore) {
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = owner;
     dialog.lpstrTitle = restore ? L"Restore Paperly Backup" : L"Back Up Paperly";
-    dialog.lpstrFilter = L"SQLite libraries (*.sqlite3;*.v1-backup;*.v2-backup;*.v3-backup;*.v4-backup)\0*.sqlite3;*.v1-backup;*.v2-backup;*.v3-backup;*.v4-backup\0All files (*.*)\0*.*\0";
+    dialog.lpstrFilter = L"SQLite libraries (*.sqlite3;*.v1-backup;*.v2-backup;*.v3-backup;*.v4-backup;*.v5-backup)\0*.sqlite3;*.v1-backup;*.v2-backup;*.v3-backup;*.v4-backup;*.v5-backup\0All files (*.*)\0*.*\0";
     dialog.lpstrFile = buffer.data();
     dialog.nMaxFile = static_cast<DWORD>(buffer.size());
     dialog.lpstrDefExt = L"sqlite3";

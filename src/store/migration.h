@@ -3,7 +3,7 @@
 struct sqlite3;
 
 namespace paperly {
-constexpr int libraryVersion = 5;
+constexpr int libraryVersion = 6;
 // The destination must be an empty staging database. Keep a verified v1 copy for recovery.
 void backupPhaseOne(sqlite3* source, sqlite3* destination);
 void backupDatabase(sqlite3* source, sqlite3* destination, int version);

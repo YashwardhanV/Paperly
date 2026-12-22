@@ -293,10 +293,12 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
         c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
         return true;
     }
-    case ButtonLook::card: {
+    case ButtonLook::card:
+    case ButtonLook::suggested: {
         RECT face = all;
         InflateRect(&face, -1, -1);
-        if (on_) {
+        const bool raised = on_ || look_ == ButtonLook::suggested;
+        if (raised) {
             c.fillRound(face, radius, t.contrast() ? t.selected : mix(t.card, t[Token::accent], t.dark() ? 34 : 14));
             RECT ring = all;
             InflateRect(&ring, -d(1), -d(1));
@@ -313,7 +315,7 @@ bool ChromeButton::draw(const DRAWITEMSTRUCT& item, const Theme& t, const Chrome
         if (focused) {
             RECT ring = all;
             InflateRect(&ring, -d(3), -d(3));
-            c.focusRing(ring, radius - static_cast<float>(d(2)), on_ && !t.contrast() ? t[Token::ink] : ringColor, dpi);
+            c.focusRing(ring, radius - static_cast<float>(d(2)), raised && !t.contrast() ? t[Token::ink] : ringColor, dpi);
         }
         c.end(item.hDC, {item.rcItem.left, item.rcItem.top});
         return true;

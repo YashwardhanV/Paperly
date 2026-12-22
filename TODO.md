@@ -37,7 +37,11 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - The export, keyboard and dark-mode gates pass, checked by `tests/export_ui.py` and `tests/ui_sheets.py`.
   - Removing the dialogs from `Paperly.rc` moves to U7, because classic still uses them.
   - Tick U4 after the desktop checks: Narrator on the sheets, Settings and inline names; high contrast; 150 % and 200 % scaling; dragging a note to a notebook and a chapter in Export with a real pointer; and the fade under Full motion.
-- [ ] U5 Study and spaced review.
+- [ ] **U5 Study and spaced review** on `ui/u5-study-review`.
+  - Built: schema v6 with its verified `.v5-backup`, the Study panel, revision on the page, scheduling, and Review with its sidebar row. Evidence is in [progress](PROGRESS.md#ui-u5).
+  - The four exit gates pass, checked by `migration_test`, `schedule_test` and `tests/ui_study.py`.
+  - Classic keeps its Revision mode dialog until U7. The Ribbons and Today rows wait for U6.
+  - Tick U5 after the desktop checks. The main one is Narrator during revision: focus stays out of the page, but scan mode may still read covered text from Rich Edit. Also Narrator in the Study panel and Review, high contrast, and 150 % and 200 % scaling.
 - [ ] U6 New features.
 - [ ] U7 Feedback, first run, cleanup and release.
 

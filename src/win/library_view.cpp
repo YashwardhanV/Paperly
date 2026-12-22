@@ -18,6 +18,7 @@ constexpr int fullWidth = 1180, railWidth = 860;
 constexpr int settingsRow = 44;
 constexpr UINT commitMessage = WM_APP + 1;
 
+constexpr NoteId reviewPlace = -2;  // Not a notebook: the row opens the Review page.
 std::wstring wide(const std::u16string& value) { return {value.begin(), value.end()}; }
 
 std::wstring plural(int count, const wchar_t* one, const wchar_t* many) {
@@ -181,7 +182,7 @@ void LibraryView::paint(HDC dc) {
         RECT client{};
         GetClientRect(window_, &client);
         c.fillRound({sideWidth_, 0, client.right, client.bottom}, 0.f, t[Token::surface]);
-        if (settings_.on()) return;
+        if (aside_) return;
         if (t.rules) {
             c.fillRound({sideWidth_ - 1, 0, sideWidth_, client.bottom}, 0.f, t[Token::rule]);
             c.fillRound({client.right - 1, 0, client.right, client.bottom}, 0.f, t[Token::rule]);
@@ -225,6 +226,7 @@ void LibraryView::rebuildSidebar() {
     sides_.clear();
     sides_.push_back({Place::inbox, 1});
     sides_.push_back({Place::recent, 0});
+    sides_.push_back({Place::review, reviewPlace});
     sides_.push_back({Place::trash, -1});
     sides_.push_back({Place::header, 0});
     for (const auto& book : model_->page.books) if (book.id > 1) sides_.push_back({Place::book, book.id});
@@ -233,7 +235,8 @@ void LibraryView::rebuildSidebar() {
     ListView_SetItemCountEx(sidebar_, static_cast<int>(sides_.size()), LVSICF_NOSCROLL);
     int selected = -1;
     for (int i = 0; i < static_cast<int>(sides_.size()); ++i) {
-        if (sides_[i].kind != Place::header && sides_[i].id == model_->query.notebook) selected = i;
+        if (aside_ == reviewCommand ? sides_[i].kind == Place::review :
+            sides_[i].kind != Place::header && sides_[i].id == model_->query.notebook) selected = i;
     }
     const int focused = ListView_GetNextItem(sidebar_, -1, LVNI_FOCUSED);
     ListView_SetItemState(sidebar_, -1, 0, LVIS_SELECTED);
@@ -316,13 +319,22 @@ void LibraryView::rememberScroll() {
 
 void LibraryView::chooseSide(int index) {
     if (index < 0 || index >= static_cast<int>(sides_.size())) return;
-    const auto& side = sides_[static_cast<std::size_t>(index)];
-    // Choosing a place from Settings goes back to the notes.
-    if (settings_.on() && side.kind != Place::header && host_.command) host_.command(settingsCommand);
-    if (side.kind == Place::header || side.id == model_->query.notebook) return;
-    rememberScroll();
-    keepNote_ = 0;
-    model_->selectBook(side.id);
+    const auto side = sides_[static_cast<std::size_t>(index)];  // A copy: the commands below rebuild the rows.
+    if (side.kind == Place::review) {
+        if (host_.review) host_.review(false);
+        return;
+    }
+    if (side.kind == Place::header) return;
+    const bool moved = side.id != model_->query.notebook;
+    if (moved) {
+        rememberScroll();
+        keepNote_ = 0;
+        model_->selectBook(side.id);
+    }
+    // Choosing a place from Settings, Review or revision mode goes back to the notes. The place is
+    // chosen first, so the rebuilt sidebar keeps the row the arrow keys are on.
+    if (aside_ && host_.command) host_.command(aside_);
+    if (!moved) return;
     InvalidateRect(window_, nullptr, FALSE);
     if (host_.trace) host_.trace("LibraryBookChosen");
 }
@@ -380,6 +392,10 @@ bool LibraryView::keyboard(const MSG& message) {
         switch (message.wParam) {
         case VK_RETURN:
             if (side && side->kind == Place::header) return send(createBook);
+            if (side && side->kind == Place::review) {
+                host_.review(true);
+                return true;
+            }
             focusList();
             return true;
         case VK_RIGHT:
@@ -403,6 +419,7 @@ std::wstring LibraryView::sideText(const Side& side) const {
     switch (side.kind) {
     case Place::header: return L"New notebook";
     case Place::draft: return L"New notebook name";
+    case Place::review: return L"Review, " + plural(model_->page.due, L"question", L"questions") + L" due";
     case Place::book: return placeName(side.id) + L", notebook, " + plural(count(side.id), L"note", L"notes");
     default: return placeName(side.id) + L", " + plural(count(side.id), L"note", L"notes");
     }
@@ -445,6 +462,7 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
     case Place::draft: c.icon(Icon::notebook, iconX, iconY, d(16), secondary); break;
     case Place::inbox: c.icon(Icon::inbox, iconX, iconY, d(16), secondary); break;
     case Place::recent: c.icon(Icon::clock, iconX, iconY, d(16), secondary); break;
+    case Place::review: c.icon(Icon::question, iconX, iconY, d(16), secondary); break;
     case Place::trash: c.icon(Icon::trash, iconX, iconY, d(16), secondary); break;
     default: {
         const int x = rail ? (w - d(12)) / 2 : d(20);
@@ -452,7 +470,21 @@ void LibraryView::drawSide(Canvas& c, const Side& side, const RECT& area, bool s
         break;
     }
     }
-    if (!rail && side.kind != Place::draft) {
+    if (side.kind == Place::review) {
+        const int due = model_->page.due;
+        const auto fill = selected && t.contrast() ? t.selectedInk : t[Token::accent];
+        if (rail) {
+            if (due) c.fillRound({iconX + d(12), iconY - d(3), iconX + d(19), iconY + d(4)}, static_cast<float>(d(3)), fill);
+        } else {
+            c.text(L"Review", {d(44), 0, w - d(84), h}, selected ? f.strong : f.body, ink, DT_SINGLELINE | DT_VCENTER);
+            if (due) {
+                const RECT pill{w - d(82), (h - d(20)) / 2, w - d(16), (h + d(20)) / 2};
+                c.fillRound(pill, static_cast<float>(d(10)), fill);
+                c.text((due > 999 ? std::wstring(L"999+") : std::to_wstring(due)) + L" due", pill, f.meta,
+                       selected && t.contrast() ? t.selected : t[Token::onAccent], DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+            }
+        }
+    } else if (!rail && side.kind != Place::draft) {
         const auto number = std::to_wstring(count(side.id));
         c.text(number, {w - d(64), 0, w - d(18), h}, f.meta, secondary, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
         c.text(placeName(side.id), {d(44), 0, w - d(68), h}, selected ? f.strong : f.body, ink, DT_SINGLELINE | DT_VCENTER);
@@ -595,6 +627,7 @@ void LibraryView::bookMenu() {
 }
 
 void LibraryView::menuFor(const Side& side, POINT at) {
+    if (side.kind == Place::review) return;
     const auto menu = CreatePopupMenu();
     if (side.kind == Place::book) {
         AppendMenuW(menu, MF_STRING, renameBook, L"&Rename notebook\tF2");
@@ -758,7 +791,9 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             const auto& item = *reinterpret_cast<NMITEMACTIVATE*>(lParam);
             if (item.iItem < 0) return 0;
             if (side) {
-                if (sides_[static_cast<std::size_t>(item.iItem)].kind == Place::header) host_.command(createBook);
+                const auto kind = sides_[static_cast<std::size_t>(item.iItem)].kind;
+                if (kind == Place::header) host_.command(createBook);
+                else if (kind == Place::review) host_.review(true);
             } else {
                 model_->choose(item.iItem);
                 host_.command(openHit);
@@ -999,11 +1034,19 @@ std::optional<RECT> LibraryView::selectedRow() const {
 void LibraryView::settingsShown(bool shown) {
     if (!settings_.handle() || settings_.on() == shown) return;
     settings_.on(shown);
+    aside(shown ? settingsCommand : 0);
+}
+
+void LibraryView::aside(UINT command) {
+    if (!window_ || aside_ == command) return;
+    aside_ = command;
+    const bool shown = command != 0;
     if (shown) endEdit(true);
     ShowWindow(notes_, shown ? SW_HIDE : SW_SHOWNA);
     ShowWindow(more_.handle(), shown ? SW_HIDE : SW_SHOWNA);
     if (shown && listHasFocus()) SetFocus(sidebar_);
     layout();
+    rebuildSidebar();
     InvalidateRect(window_, nullptr, FALSE);
 }
 

@@ -37,11 +37,11 @@ def main(current, previous, evidence):
         h.close(process, frame)
         assert rows(backup) == original
         version, migrated = rows(h.database)
-        assert version == 5 and len(migrated) == len(original[1])
+        assert version == 6 and len(migrated) == len(original[1])
         with closing(sqlite3.connect(h.database)) as db, db:
             assert db.execute('SELECT note_id,text_utf8 FROM blocks WHERE note_id>=100 ORDER BY note_id').fetchall() == [
                 (i,'legacy '+str(i)) for i in range(100,10100)]
-            db.execute('PRAGMA user_version=6')
+            db.execute('PRAGMA user_version=7')
         unknown = rows(h.database)
         for h.executable in (previous, current):
             process = h.launch()
@@ -49,8 +49,8 @@ def main(current, previous, evidence):
             state(frame, 'newer version')
             assert terminate(process.process, 1) and wait_handle(process.process, 5000) == 0
             assert rows(h.database) == unknown
-        print('Blocked upgrade preserved v1. Verified 10004-note v1 snapshot and v5 migration.')
-        print('Previous and current editors refused synthetic v6 without changing notes or schema version.')
+        print('Blocked upgrade preserved v1. Verified 10004-note v1 snapshot and v6 migration.')
+        print('Previous and current editors refused synthetic v7 without changing notes or schema version.')
 
 
 if __name__ == '__main__':

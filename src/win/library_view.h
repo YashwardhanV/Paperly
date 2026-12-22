@@ -33,6 +33,8 @@ public:
         std::function<void(NoteId note, const std::string& title)> renameNote;
         std::function<void(NoteId book, const std::string& name)> renameBook;
         std::function<void(NoteId note, NoteId book)> moveNote;
+        // U5: opens Review from the sidebar. focus is false while arrows move through the rows.
+        std::function<void(bool focus)> review;
     };
 
     LibraryView() = default;
@@ -76,12 +78,17 @@ public:
     std::optional<RECT> selectedRow() const;
     // The Settings row shows as chosen while Settings is open, and the note list steps aside.
     void settingsShown(bool shown);
+    // U5: a page or revision mode takes the note list's place. command ends it, so choosing a
+    // place in the sidebar brings the notes back; 0 shows the list again.
+    void aside(UINT command);
+    // The number of due questions changed.
+    void dueChanged() { if (window_) rebuildSidebar(); }
     // The sidebar's own width at a client width: what stays beside Settings.
     int sidebarWidth(int clientWidth) const;
     HWND settingsButton() const { return settings_.handle(); }
 
 private:
-    enum class Place : unsigned char { inbox, recent, trash, header, book, draft };
+    enum class Place : unsigned char { inbox, recent, review, trash, header, book, draft };
     enum class Editing : unsigned char { none, note, book, draft };
     struct Side {
         Place kind{};
@@ -126,6 +133,7 @@ private:
     ChromeFonts* fonts_{};
     Host host_;
     ChromeButton newNote_, more_, settings_;
+    UINT aside_{};
     Canvas canvas_, sideCanvas_, rowCanvas_;
     HBRUSH mica_{}, surface_{};
     LibraryMode mode_{LibraryMode::full};

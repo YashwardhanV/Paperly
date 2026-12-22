@@ -54,6 +54,7 @@ public:
         std::remove((name + ".v2-backup").c_str());
         std::remove((name + ".v3-backup").c_str());
         std::remove((name + ".v4-backup").c_str());
+        std::remove((name + ".v5-backup").c_str());
     }
     TestFile(const TestFile&) = delete;
     TestFile& operator=(const TestFile&) = delete;
@@ -406,7 +407,20 @@ void verifyViewSaves() {
             "Rejected text changed the committed note");
 }
 
+void downgradeToFive(sqlite3* db) {
+    sql::execute(db, R"sql(
+        DROP INDEX notes_pinned; DROP INDEX anchors_due; DROP INDEX spans_link;
+        ALTER TABLE notes DROP COLUMN pinned_utc; ALTER TABLE revisions DROP COLUMN review;
+        ALTER TABLE anchors DROP COLUMN review_key; ALTER TABLE anchors DROP COLUMN due_utc;
+        ALTER TABLE anchors DROP COLUMN interval_days; ALTER TABLE anchors DROP COLUMN ease;
+        ALTER TABLE anchors DROP COLUMN reviews; ALTER TABLE anchors DROP COLUMN lapses;
+        DELETE FROM migrations WHERE version=6;
+        PRAGMA user_version=5;
+    )sql");
+}
+
 void downgradeToFour(sqlite3* db) {
+    downgradeToFive(db);
     sql::execute(db, R"sql(
         DROP TRIGGER block_ai; DROP TRIGGER block_ad; DROP TRIGGER block_au;
         DROP TRIGGER title_ai; DROP TRIGGER title_ad; DROP TRIGGER title_au;
@@ -418,6 +432,136 @@ void downgradeToFour(sqlite3* db) {
         DELETE FROM migrations WHERE version=5;
         PRAGMA user_version=4;
     )sql");
+}
+
+Note studyNote() {
+    Note note{0, 0, "study", "Heap\nA tree in an array\nParent is (i-1)/2", "Heap"};
+    note.annotations = {{5, true, "What is a heap?"}, {0, false, "Mark"}, {24, true, "Where is the parent?"},
+                        {-1, true, "Lost question", u"gone"}};
+    return note;
+}
+
+ReviewState stateAfter(ReviewState state, int reviews) {
+    state.reviews = reviews;
+    state.due = "2026-12-01 00:00:00";
+    state.interval = 3 * reviews;
+    state.ease = 2.6;
+    state.lapses = 1;
+    return state;
+}
+
+void verifyVersionFive() {
+    const TestFile file, killed;
+    std::vector<Annotation> marks;
+    NoteId id{};
+    for (const auto* name : {&file, &killed}) {
+        const auto db = open(name->name);
+        initializeLibrary(db.get());
+        auto saved = saveNote(db.get(), studyNote(), "first");
+        saved.body += "!";
+        saved = saveNote(db.get(), saved, "second");
+        marks = saved.annotations;
+        id = saved.id;
+        downgradeToFive(db.get());
+    }
+    // A kill between the ALTER statements leaves v5, and the next start finishes the upgrade.
+    crashAt("migration", killed.name);
+    for (const auto* name : {&file, &killed}) {
+        const auto db = open(name->name);
+        require(number(db.get(), "PRAGMA user_version") == 5 &&
+                number(db.get(), "SELECT count(*) FROM pragma_table_info('notes') WHERE name='pinned_utc'") == 0,
+                "A killed v5 upgrade left a partial schema");
+        initializeLibrary(db.get());
+        const auto backup = open(name->name + ".v5-backup", SQLITE_OPEN_READONLY);
+        require(number(backup.get(), "PRAGMA user_version") == 5 &&
+                number(backup.get(), "SELECT count(*) FROM anchors") == 4, "Missing v5 backup");
+        Note loaded;
+        require(loadNote(db.get(), id, loaded) && loaded.annotations.size() == 4, "v5 upgrade lost marks");
+        for (std::size_t i = 0; i < marks.size(); ++i) {
+            const auto& a = loaded.annotations[i];
+            require(a.at == marks[i].at && a.question == marks[i].question && a.label == marks[i].label &&
+                    a.context == marks[i].context && (a.review.key != 0) == a.question && !a.review.reviews &&
+                    a.review.ease == 2.5, "v5 upgrade changed a mark or gave a question no review key");
+        }
+        require(loaded.annotations[0].review.key != loaded.annotations[2].review.key, "Review keys repeat");
+        // A revision from before v6 has no review state, so its questions keep theirs by prompt.
+        auto graded = loaded;
+        graded.annotations[2].review = stateAfter(graded.annotations[2].review, 2);
+        graded = saveNote(db.get(), graded, "graded");
+        const auto oldest = listRevisions(db.get(), id).back().id;
+        const auto restored = restoreNote(db.get(), id, oldest, "restore");
+        require(restored.annotations[2].review == graded.annotations[2].review &&
+                restored.annotations[0].review == graded.annotations[0].review, "A v5 revision lost review state");
+        require(number(db.get(), "SELECT max(version) FROM migrations") == libraryVersion, "v5 migration history");
+    }
+    // The previous release refuses a library newer than its own; so does this one.
+    const auto db = open(file.name);
+    sql::execute(db.get(), ("PRAGMA user_version=" + std::to_string(libraryVersion + 1)).c_str());
+    try {
+        initializeLibrary(db.get());
+        throw std::runtime_error("Opened a newer library");
+    } catch (const StoreError& error) {
+        require(error.problem == StoreProblem::invalid, "A newer library was classified incorrectly");
+    }
+}
+
+void verifyReviews(sqlite3* db) {
+    auto note = saveNote(db, studyNote(), "review-first");
+    const auto first = note.annotations[0].review, third = note.annotations[2].review;
+    require(first.key && third.key && first.key != third.key && !note.annotations[1].review.key, "Review keys");
+    const auto stale = note;
+    note.annotations[2].review = stateAfter(third, 3);
+    note = saveNote(db, note, "review-grade");
+    // An edit made from a copy taken before the grade: the review stays.
+    auto edited = stale;
+    edited.revision = note.revision;
+    edited.body = "New first line\n" + edited.body;
+    edited.blocks.clear();
+    edited.styles.clear();
+    for (auto& a : edited.annotations) if (a.at >= 0) a.at += 15;
+    edited.annotations[2].label = "Where is the parent of i?";
+    std::swap(edited.annotations[0], edited.annotations[2]);
+    note = saveNote(db, edited, "review-edit");
+    require(note.annotations[0].review == stateAfter(third, 3) && note.annotations[2].review == first,
+            "A stale save moved or reset review state");
+    // Detach and reattach.
+    note.annotations[0].at = -1;
+    note.annotations[0].context = u"Parent";
+    note = saveNote(db, note, "review-detach");
+    note.annotations[0].at = 0;
+    note.annotations[0].context.clear();
+    note = saveNote(db, note, "review-reattach");
+    require(note.annotations[0].review.reviews == 3, "Detaching lost review state");
+    // Undo and redo take back text and marks, never a grade.
+    EditorDocument editor;
+    editor.reset(u"Heap\nA tree", {}, {}, {}, {{5, true, "What?", {}, first}});
+    TextRange selection{};
+    editor.replace({0, 0}, u"x", {0, 0});
+    const auto after = stateAfter(first, 4);
+    require(editor.reviewed(after) && editor.annotations()[0].review == after && editor.undo(selection) &&
+            editor.annotations()[0].review == after && editor.redo(selection) && editor.annotations()[0].review == after,
+            "Undo took a review back");
+    editor.annotate({0, 0}, 0, std::nullopt);
+    require(!editor.reviewed(stateAfter(first, 5)) && editor.undo(selection) && editor.annotations()[0].review.reviews == 5,
+            "Undoing a deleted question lost its newest review");
+    // Restoring a version keeps the newer review and brings a deleted question back with its own.
+    checkpointNote(db, note.id, true);
+    const auto version = listRevisions(db, note.id).front().id;
+    note.annotations[0].review = stateAfter(note.annotations[0].review, 6);
+    note.annotations.erase(note.annotations.begin() + 2);
+    note = saveNote(db, note, "review-delete");
+    require(number(db, ("SELECT count(*) FROM anchors WHERE review_key=" + std::to_string(first.key)).c_str()) == 0,
+            "Deleting a question left its review row");
+    note = restoreNote(db, note.id, version, "review-restore");
+    require(note.annotations.size() == 4 && note.annotations[0].review.reviews == 6 && note.annotations[2].review == first,
+            "Version restore lost review state");
+    setTrashed(db, note.id, true);
+    setTrashed(db, note.id, false);
+    Note loaded;
+    require(loadNote(db, note.id, loaded) && loaded.annotations == note.annotations, "Trash changed review state");
+    setTrashed(db, note.id, true);
+    purgeTrash(db, true);
+    require(number(db, "SELECT count(*) FROM anchors") == 0, "Purged note left review rows");
 }
 
 void verifyVersionFour() {
@@ -922,12 +1066,14 @@ void run(const char* fixturePath) {
     verifyRandomEdits(fresh.get());
     verifyLargeHistory();
     verifyWritingSurface(fresh.get());
+    verifyReviews(fresh.get());
     verifyLibraryValidation();
     verifyStartupGuards();
     verifySession();
     verifyViewSaves();
     verifyCrashes(fixture);
     verifyVersionTwo();
+    verifyVersionFive();
     verifyVersionFour();
     verifyVersionThree();
 }

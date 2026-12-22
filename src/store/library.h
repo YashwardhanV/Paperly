@@ -65,6 +65,7 @@ struct Page {
     // With LibraryQuery::counts: live notes per notebook, notes in Trash, and all live notes.
     std::vector<std::pair<NoteId,int>> counts;
     int trashed{}, total{};
+    int due{};  // Questions due for review (U5).
 };
 // Note info (U4): when a note was first and last saved, and how many versions it keeps.
 struct NoteFacts {

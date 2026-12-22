@@ -82,3 +82,10 @@ target_compile_definitions(paperly_preferences_test PRIVATE ${PAPERLY_UI_DEFINIT
 target_link_libraries(paperly_preferences_test PRIVATE kernel32)
 paperly_first_party(paperly_preferences_test)
 add_test(NAME ui_preferences COMMAND paperly_preferences_test)
+
+# U5: spaced review intervals, the due list and answers.
+add_executable(paperly_schedule_test schedule_test.cpp)
+target_compile_definitions(paperly_schedule_test PRIVATE NOMINMAX)
+target_link_libraries(paperly_schedule_test PRIVATE paperly_store)
+paperly_first_party(paperly_schedule_test)
+add_test(NAME ui_schedule COMMAND paperly_schedule_test)

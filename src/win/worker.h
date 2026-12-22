@@ -10,7 +10,7 @@
 #include <thread>
 
 namespace paperly {
-constexpr UINT storageMessage = WM_APP + 2;
+constexpr UINT storageMessage = WM_APP + 2, reviewMessage = WM_APP + 3;
 enum class Operation { initialize, organize, defaults, load, save, saveView, inbox, checkpoint, history, preview, restoreNote,
                        trash, trashList, reinstate, emptyTrash, backup, restoreLibrary, purge };
 
@@ -40,12 +40,23 @@ struct Completion {
     LibraryChange change{};
 };
 
+// A review grade, or a question's new wording (U5). These have their own queue: they never wait
+// for the editor's save barrier and never hold it up.
+struct ReviewJob {
+    NoteId note{};
+    ReviewState review;
+    std::optional<std::string> prompt{};
+};
+
 class Worker {
 public:
     Worker(HWND window, std::wstring profile);
     ~Worker();
     void submit(Work work);
     Completion receive();
+    // Written in order, before any later request. A failure posts reviewMessage.
+    void review(ReviewJob job);
+    std::vector<ReviewJob> failedReviews();
 
 private:
     void run(HWND window, const std::wstring& profile);
@@ -55,6 +66,7 @@ private:
     bool stopping_{};
     std::optional<Work> work_;
     std::optional<Completion> completion_;
+    std::vector<ReviewJob> reviews_, failed_;
     std::thread thread_;
 };
 }

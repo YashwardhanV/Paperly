@@ -36,7 +36,16 @@ void verifySchema(sqlite3* db, int version) {
     )sql");
     const int expected = version == 1 ? 3 : version == 2 ? 5 : version < 5 ? 9 : 12;
     if (!tables.next() || tables.number(0) != expected) throw StoreError(StoreProblem::invalid);
-    if (version == 5) {
+    if (version >= 6) {
+        Statement columns(db, R"sql(
+            SELECT (SELECT count(*) FROM pragma_table_info('anchors') WHERE name IN
+                       ('review_key','due_utc','interval_days','ease','reviews','lapses'))
+                 + (SELECT count(*) FROM pragma_table_info('notes') WHERE name='pinned_utc')
+                 + (SELECT count(*) FROM pragma_table_info('revisions') WHERE name='review')
+        )sql");
+        if (!columns.next() || columns.number(0) != 8) throw StoreError(StoreProblem::invalid);
+    }
+    if (version >= 5) {
         Statement triggers(db, "SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN "
                                "('block_ai','block_ad','block_au','title_ai','title_ad','title_au')");
         if (!triggers.next() || triggers.number(0) != 6) throw StoreError(StoreProblem::invalid);
@@ -218,11 +227,33 @@ void organize(sqlite3* db) {
     verifyIndex(db);
 }
 
+// v6: spaced review (U5), with the pin column and link index that U6 uses. Link spans are
+// kind 3, which the spans table has allowed since v3, so that table is not rebuilt.
+void addReview(sqlite3* db) {
+    execute(db, R"sql(
+        ALTER TABLE notes ADD COLUMN pinned_utc TEXT;
+        CREATE INDEX notes_pinned ON notes(notebook_id,pinned_utc) WHERE pinned_utc IS NOT NULL;
+        ALTER TABLE anchors ADD COLUMN review_key INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE anchors ADD COLUMN due_utc TEXT;
+        ALTER TABLE anchors ADD COLUMN interval_days REAL NOT NULL DEFAULT 0 CHECK(interval_days>=0);
+        ALTER TABLE anchors ADD COLUMN ease REAL NOT NULL DEFAULT 2.5 CHECK(ease BETWEEN 1.3 AND 3.0);
+        ALTER TABLE anchors ADD COLUMN reviews INTEGER NOT NULL DEFAULT 0 CHECK(reviews>=0);
+        ALTER TABLE anchors ADD COLUMN lapses INTEGER NOT NULL DEFAULT 0 CHECK(lapses>=0);
+        UPDATE anchors SET review_key=(random() & 0x3fffffffffffffff) | 1 WHERE question=1;
+        CREATE INDEX anchors_due ON anchors(due_utc) WHERE question=1;
+        CREATE INDEX spans_link ON spans(value) WHERE kind=3;
+        ALTER TABLE revisions ADD COLUMN review TEXT NOT NULL DEFAULT '';
+        INSERT INTO migrations VALUES(6,datetime('now'));
+        PRAGMA user_version=6;
+    )sql");
+}
+
 void upgradePhaseOne(sqlite3* db) {
     createBlockTables(db);
     createHistoryTables(db);
     addWritingSurface(db);
     organize(db);
+    addReview(db);
     migrateBodies(db);
     verifyIndex(db);
     execute(db, R"sql(
@@ -252,6 +283,7 @@ void createLibrary(sqlite3* db) {
     createHistoryTables(db);
     addWritingSurface(db);
     organize(db);
+    addReview(db);
 }
 }
 
@@ -272,10 +304,8 @@ void backupDatabase(sqlite3* source, sqlite3* destination, int version) {
     requireVersion(destination, version);
     verifyDatabase(destination);
     verifySchema(destination, version);
-    if (version == libraryVersion) {
-        verifyDocuments(destination);
-        verifyIndex(destination);
-    }
+    if (version == libraryVersion) verifyDocuments(destination);
+    if (version >= 5) verifyIndex(destination);
 }
 
 void migratePhaseOne(sqlite3* staging) {
@@ -294,7 +324,8 @@ void prepareRestoredLibrary(sqlite3* staging, int version) {
     case 1: upgradePhaseOne(staging); break;
     case 2: createHistoryTables(staging); [[fallthrough]];
     case 3: addWritingSurface(staging); [[fallthrough]];
-    case 4: organize(staging); break;
+    case 4: organize(staging); [[fallthrough]];
+    case 5: addReview(staging); break;
     case libraryVersion: break;
     default: throw StoreError(StoreProblem::invalid);
     }
@@ -334,6 +365,7 @@ void initializeLibrary(sqlite3* db) {
         createHistoryTables(db);
         addWritingSurface(db);
         organize(db);
+        addReview(db);
         verifyDatabase(db);
         verifyDocuments(db);
         break;
@@ -341,12 +373,20 @@ void initializeLibrary(sqlite3* db) {
         publishMigrationBackup(db, 3);
         addWritingSurface(db);
         organize(db);
+        addReview(db);
         verifyDatabase(db);
         verifyDocuments(db);
         break;
     case 4:
         publishMigrationBackup(db, 4);
         organize(db);
+        addReview(db);
+        verifyDatabase(db);
+        verifyDocuments(db);
+        break;
+    case 5:
+        publishMigrationBackup(db, 5);
+        addReview(db);
         verifyDatabase(db);
         verifyDocuments(db);
         break;

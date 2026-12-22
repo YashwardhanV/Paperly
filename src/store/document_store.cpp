@@ -232,6 +232,36 @@ std::string encodeAppearance(const std::optional<Appearance>& value) {
     return token;
 }
 
+void validateReview(const ReviewState& s) {
+    if (s.key < 0 || !(s.interval >= 0 && s.interval <= 36500) || !(s.ease >= 1.3 && s.ease <= 3.0) || s.reviews < 0 ||
+        s.lapses < 0 || s.lapses > s.reviews || s.due.empty() != (s.reviews == 0) || (!s.due.empty() && s.due.size() != 19))
+        throw StoreError(StoreProblem::invalid);
+}
+
+ReviewState readReview(sql::Statement& row, int first) {
+    ReviewState s{row.number(first), row.string(first + 1), row.real(first + 2), row.real(first + 3),
+                  static_cast<int>(row.number(first + 4)), static_cast<int>(row.number(first + 5))};
+    validateReview(s);
+    return s;
+}
+
+void bindReview(sql::Statement& row, int first, const ReviewState& s) {
+    validateReview(s);
+    row.bind(first, s.key);
+    if (s.due.empty()) row.bindNull(first + 1);
+    else row.bind(first + 1, s.due);
+    row.bindReal(first + 2, s.interval);
+    row.bindReal(first + 3, s.ease);
+    row.bind(first + 4, s.reviews);
+    row.bind(first + 5, s.lapses);
+}
+
+std::int64_t newReviewKey() {
+    std::int64_t key{};
+    sqlite3_randomness(static_cast<int>(sizeof(key)), &key);
+    return (key & 0x3fffffffffffffff) | 1;
+}
+
 void validateSource(const std::string& source) {
     if (paragraphLength(source) > 2048) throw StoreError(StoreProblem::invalid);
 }
@@ -305,7 +335,8 @@ void loadDocument(sqlite3* db, Note& note) {
     }
     note.annotations.clear();
     Statement marks(db, R"sql(
-        SELECT a.block_id,a.at_u16,a.question,a.label,a.detached_context,b.text_utf8
+        SELECT a.block_id,a.at_u16,a.question,a.label,a.detached_context,b.text_utf8,
+               a.review_key,a.due_utc,a.interval_days,a.ease,a.reviews,a.lapses
         FROM anchors a LEFT JOIN blocks b ON b.id=a.block_id AND b.note_id=a.note_id
         WHERE a.note_id=? ORDER BY a.ordinal
     )sql");
@@ -314,6 +345,7 @@ void loadDocument(sqlite3* db, Note& note) {
         Annotation a{-1, marks.number(2) != 0, marks.string(3), marks.units(4)};
         if (paragraphLength(a.label) > 512 || (a.question && a.label.empty()) || a.context.size() > 96)
             throw StoreError(StoreProblem::invalid);
+        if (a.question) a.review = readReview(marks, 6);
         if (!marks.isNull(0)) {
             const auto offset = marks.number(1);
             const auto found = starts.find(marks.number(0));
@@ -351,6 +383,29 @@ void verifyDocuments(sqlite3* db) {
 }
 
 namespace {
+// A save carries the question list the editor or a revision holds, which can be older than a
+// grade written since. The state with more reviews wins, so no save takes a review back.
+// Questions without a key (revisions from before v6) take the row with the same prompt.
+void keepReviews(sqlite3* db, Note& note) {
+    std::vector<std::pair<std::string, ReviewState>> stored;
+    Statement read(db, "SELECT label,review_key,due_utc,interval_days,ease,reviews,lapses FROM anchors "
+                       "WHERE note_id=? AND question=1 ORDER BY ordinal");
+    read.bind(1, note.id);
+    while (read.next()) stored.emplace_back(read.string(0), readReview(read, 1));
+    std::unordered_set<std::int64_t> used;
+    for (auto& a : note.annotations)
+        if (a.question && a.review.key && !used.insert(a.review.key).second) a.review = {};
+    for (auto& a : note.annotations) {
+        if (!a.question) continue;
+        const auto found = std::ranges::find_if(stored, [&](const auto& s) {
+            return a.review.key ? s.second.key == a.review.key : s.first == a.label && !used.contains(s.second.key);
+        });
+        if (found != stored.end() && (!a.review.key || found->second.reviews > a.review.reviews)) a.review = found->second;
+        if (!a.review.key) a.review.key = newReviewKey();
+        used.insert(a.review.key);
+    }
+}
+
 void writeView(sqlite3* db, const Note& note, const std::vector<Paragraph>& blocks) {
     const auto caret = anchorAt(blocks, note.caret);
     Statement view(db, R"sql(
@@ -487,12 +542,13 @@ void saveDocument(sqlite3* db, Note& note) {
         remove.reset();
     }
     saveSpans(db, note, blocks);
+    keepReviews(db, note);
     Statement clear(db, "DELETE FROM anchors WHERE note_id=?");
     clear.bind(1, note.id);
     clear.next();
     if (!note.annotations.empty()) {
-        Statement add(db, "INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context) "
-                          "VALUES(?,?,?,?,?,?,?)");
+        Statement add(db, "INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context,"
+                          "review_key,due_utc,interval_days,ease,reviews,lapses) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
         std::vector<int> starts;
         int end{};
         for (const auto& block : blocks) {
@@ -518,6 +574,7 @@ void saveDocument(sqlite3* db, Note& note) {
             add.bind(5, a.question);
             add.bind(6, a.label);
             add.bind(7, a.context);
+            bindReview(add, 8, a.question ? a.review : ReviewState{});
             add.next();
             add.reset();
         }

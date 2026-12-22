@@ -193,7 +193,7 @@ def seed(h):
             db.execute("INSERT INTO view_state(note_id,caret_block,caret_u16,first_visible_block,first_visible_u16) "
                        "VALUES(?,?,0,?,0)",(i,base,base))
             if i%100 == 0:
-                db.execute("INSERT INTO anchors VALUES(?,0,?,0,1,'What is this?', '')",(i,base))
+                db.execute("INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context) VALUES(?,0,?,0,1,'What is this?', '')",(i,base))
         db.execute("INSERT INTO block_identities SELECT id,note_id FROM blocks")
         db.commit()
         with closing(sqlite3.connect(h.evidence/"benchmark.sqlite3")) as copy:

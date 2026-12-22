@@ -174,6 +174,7 @@ constexpr CommandInfo table[] = {
      {ctrl(VK_OEM_COMMA)}, modern | normalOnly, nullptr},
     {noteInfoCommand, Menu::none, L"Note &info", L"Note info", L"source url reference created words versions details",
      {}, modern, nullptr},
+    {reviewCommand, Menu::none, L"Review", L"Review due questions", L"spaced study quiz cards remember", {}, modern, nullptr},
     {exportShowCommand, Menu::none, L"Show in folder", L"Show the exported file", L"", {}, contextual | modern, nullptr},
 };
 

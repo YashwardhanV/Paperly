@@ -5,6 +5,8 @@
 #include "note_store.h"
 #include "sqlite.h"
 
+#include <algorithm>
+
 namespace paperly {
 namespace {
 std::string utf8Path(const std::filesystem::path& path) {
@@ -89,6 +91,31 @@ void Store::purge(NoteId note) {
     remove.bind(1, note);
     remove.next();
     if (sqlite3_changes(db_) != 1) throw StoreError(StoreProblem::conflict);
+}
+bool Store::grade(NoteId note, const ReviewState& state) {
+    validateReview(state);
+    sql::Statement write(db_, "UPDATE anchors SET due_utc=?3,interval_days=?4,ease=?5,reviews=?6,lapses=?7 "
+                              "WHERE note_id=?1 AND review_key=?2 AND question=1 AND reviews<?6");
+    write.bind(1, note);
+    bindReview(write, 2, state);
+    write.next();
+    return sqlite3_changes(db_) == 1;
+}
+void Store::rewordQuestion(NoteId note, std::int64_t key, const std::string& prompt) {
+    sql::Transaction transaction(db_);
+    Note current;
+    if (!loadNote(db_, note, current)) throw StoreError(StoreProblem::conflict);
+    const auto found = std::ranges::find_if(current.annotations,
+        [key](const Annotation& a) { return a.question && a.review.key == key; });
+    if (found == current.annotations.end()) throw StoreError(StoreProblem::conflict);
+    checkpointNote(db_, note, false);
+    found->label = prompt;
+    saveDocument(db_, current);
+    // A new revision number makes any stale editor copy of the note fail its save as a conflict.
+    sql::Statement touch(db_, "UPDATE notes SET rev=rev+1 WHERE id=?");
+    touch.bind(1, note);
+    touch.next();
+    transaction.commit();
 }
 void Store::backup(const std::filesystem::path& destination) { backupLibraryFile(db_, utf8Path(destination)); }
 

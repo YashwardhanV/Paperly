@@ -34,6 +34,9 @@ public:
                std::vector<BlockStyle> styles = {}, std::vector<Annotation> annotations = {});
     const std::vector<Annotation>& annotations() const { return annotations_; }
     void annotate(TextRange selection, std::size_t index, std::optional<Annotation> value);
+    // Records a grade. It is not an edit: it also reaches the undo snapshots, so undoing or
+    // redoing text never takes a review back. False when the question is not in this note.
+    bool reviewed(const ReviewState& state);
     bool replace(TextRange range, const std::u16string& text, TextRange selection, bool typing = false,
                  std::optional<Role> role = {}, unsigned inlineMask = 0);
     bool format(TextRange selection, BlockStyle value, bool setRole, bool setAlignment, int nest = 0);

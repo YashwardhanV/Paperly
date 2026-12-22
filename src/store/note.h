@@ -39,12 +39,24 @@ struct Appearance {
     bool operator==(const Appearance&) const = default;
 };
 
+// Spaced review (U5). key names a question for life, across saves, undo and version restore;
+// 0 means not assigned yet. Of two states with the same key, the one with more reviews is current.
+struct ReviewState {
+    std::int64_t key{};
+    std::string due{};      // SQLite UTC text; empty when the question was never graded.
+    double interval{};      // Days, in thousandths.
+    double ease{2.5};
+    int reviews{}, lapses{};
+    bool operator==(const ReviewState&) const = default;
+};
+
 // Absolute UTF-16 offsets in memory, block-local in SQLite. Negative means detached.
 struct Annotation {
     int at{};
     bool question{};
     std::string label{};
     std::u16string context{};
+    ReviewState review{};
     bool operator==(const Annotation&) const = default;
 };
 

@@ -1,5 +1,46 @@
 # Paperly progress
 
+<a id="ui-u5"></a>
+## UI rebuild U5 / Study and spaced review / 22 December 2026
+
+**Built on `ui/u5-study-review`. `chrome=new` gains a Study panel, revision on the page with covered answers, and Review across all notebooks. The library moves to schema v6 in both chromes. `chrome=classic` stays the default, keeps its Revision mode dialog and passed every existing suite. The desktop checks are open.**
+
+- **Schema v6:** review state on `anchors` with a stable `review_key`, `revisions.review`, `notes.pinned_utc` and the link index for U6. The upgrade publishes a verified `.v5-backup` first. Paperly 0.8.0 refuses the upgraded library.
+- **New modules:**
+  - `schedule` in the store: the intervals, the due list and reading one answer.
+  - `study_view`: Outline, Ribbons and Questions, the card for marks that need placement, and the question card in revision.
+  - `slips`: opaque windows over the answers, placed before each editor paint, and the revision bar.
+  - `review_view`: the Review page, in rounds of 30.
+- **Grades** go through their own queue in `Worker`. Grades given just before closing are written; a grade that fails brings its question back.
+- **Sidebar:** a Review row with the number of questions due.
+
+### U5 exit gate
+
+- **Migration.** `migration_test` upgrades v1–v5 libraries to v6, checks `.v5-backup` and an interrupted upgrade, and refuses a newer schema. [`release_upgrade.py`](tests/release_upgrade.py) did the same with the 0.8.0 executable: v1 with 10,004 notes to v6, and both builds refused v7.
+- **Review state.** `migration_test` covers question edits, detach, reattach, undo, version restore, Trash and restore. Deleting a question removes its review state, and exports are unchanged.
+- **Answers stay covered.** [`tests/ui_study.py`](tests/ui_study.py) `covers` paints 40 answers in one colour and looks for that colour in 432 frames, at rest and while scrolling, in four window sizes, zoomed, light and dark. It found none before Reveal. With the covering switched off, the same test failed on its first scroll.
+- **200 questions.** `session` finds no answer in any Review window before Reveal. In Release: Reveal p95 12.5 ms, next question p95 6.8 ms, then typing to paint p95 9.2 ms. Private working set was 8.7 MiB at the start, 12.6 at its peak and 9.6 at the end.
+
+### Other checks
+
+- **Debug and Release ([Debug log](out/ui-u5-gcc-debug/evidence/results.log), [Release log](out/ui-u5-gcc-release/evidence/results.log)).** `verify_x64.py --prefix ui-u5` passed in both, with 13 CTest suites. [Screens](out/ui-u5-gcc-release/evidence/ui-study/screens/screens).
+- **Budgets in Release:** palette search p95 33.6 ms, note switch p95 44.4 ms, typing to paint p95 6.9 ms, 100 capture cycles at p95 paste 57.2 ms. Quick Note first paint had a median of 59.4 ms against 51.7 ms in classic. The slowest of its 12 starts took about 250 ms in both.
+- **Against Phase 8 ([paired run](out/ui-u5-evidence/paired/comparison.json), classic chrome, 30 samples each):** medians within 1 ms; p95 was hotkey 8.3 against 9.1, note switch 20.9 against 19.6 and broad search 20.8 against 38.1.
+- **The upgrade takes time once.** The first start on a v5 library with 10,000 notes took about 1.6 s. Those two starts are why the paired run's normal-start p95 reads 1,629 ms. The other 28 had a p95 of 76.0 ms.
+
+### Bugs found by the new journeys
+
+- Notifications from the page counted as commands and ended revision at once.
+- Moving off the Review row with the arrow keys used a row that had been freed and could jump back to the old place.
+- When the save before Review failed, Review hid the page that shows the error and Retry. Found by reading the code; `failures` now covers it.
+
+### Not yet checked
+
+- **Narrator during revision.** Focus stays out of the page, but scan mode may still read covered text from Rich Edit. This is the main open risk.
+- Narrator in the Study panel and Review.
+- High contrast, and 150 % and 200 % scaling.
+- The change of day at midnight while Paperly is open.
+
 <a id="ui-u4"></a>
 ## UI rebuild U4 / Sheets instead of dialogs, and Settings / 22 December 2026
 

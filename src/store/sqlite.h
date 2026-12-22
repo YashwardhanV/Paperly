@@ -73,6 +73,8 @@ public:
         if (result == SQLITE_DONE) return false;
         throw StoreError(classify(result));
     }
+    double real(int index) { return sqlite3_column_double(statement_, index); }
+    void bindReal(int index, double value) { check(sqlite3_bind_double(statement_, index, value)); }
     std::int64_t number(int index) { return sqlite3_column_int64(statement_, index); }
     bool isNull(int index) { return sqlite3_column_type(statement_, index) == SQLITE_NULL; }
     std::string string(int index) {

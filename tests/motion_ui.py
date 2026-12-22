@@ -37,7 +37,7 @@ def seed(h):
                            [(head+j, i, (j+1)*1024, line) for j, line in enumerate(lines)])
             db.execute("INSERT INTO view_state(note_id,caret_block,caret_u16,first_visible_block,first_visible_u16) "
                        "VALUES(?,?,0,?,0)", (i, head, head))
-            db.execute("INSERT INTO anchors VALUES(?,0,?,0,0,'Here','')", (i, head+1))
+            db.execute("INSERT INTO anchors(note_id,ordinal,block_id,at_u16,question,label,detached_context) VALUES(?,0,?,0,0,'Here','')", (i, head+1))
         db.execute("INSERT INTO block_identities SELECT id,note_id FROM blocks")
 
 
@@ -310,7 +310,7 @@ def endurance(h, previous):
     state(frame, "Saved to Inbox")
     editor = get_item(frame, EDITOR)
     assert text(editor).startswith("Upgrade check Page 10")
-    assert not list(h.library.glob("*.v5-backup"))
+    assert len(list(h.library.glob("*.v5-backup"))) == 1  # The library came from a v5 build.
     wait_results(frame, 10)
     send(frame, WM_COMMAND, 291, 0)
     choose(frame, 401, 2)

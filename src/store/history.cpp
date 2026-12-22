@@ -4,6 +4,7 @@
 #include "sqlite.h"
 
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <unordered_map>
@@ -82,7 +83,7 @@ std::vector<RevisionInfo> listRevisions(sqlite3* db, NoteId note) {
 bool loadRevision(sqlite3* db, NoteId note, std::int64_t revisionId, Note& result) {
     Statement query(db, R"sql(
         SELECT r.revision,n.client_draft_id,r.title,r.body_utf8,r.caret_u16,r.first_visible_u16,
-               r.legacy_first_visible_line,r.block_ids,r.spans,r.appearance,r.source,r.styles,r.manual_title,r.annotations,n.notebook_id
+               r.legacy_first_visible_line,r.block_ids,r.spans,r.appearance,r.source,r.styles,r.manual_title,r.annotations,n.notebook_id,r.review
         FROM revisions r JOIN notes n ON r.note_id=n.id WHERE r.note_id=? AND r.id=? AND n.deleted_utc IS NULL
     )sql");
     query.bind(1, note);
@@ -107,6 +108,20 @@ bool loadRevision(sqlite3* db, NoteId note, std::int64_t revisionId, Note& resul
         for (int i = 0; i < count; ++i) a.context.push_back(static_cast<char16_t>(marks.position()));
         result.annotations.push_back(std::move(a));
     }
+    // One record per question, in order. Empty before v6: the save then matches questions by prompt.
+    Payload review(query.string(15));
+    if (review.more()) for (auto& a : result.annotations) {
+        if (!a.question) continue;
+        auto& s = a.review;
+        s.key = review.number();
+        s.reviews = review.position();
+        s.lapses = review.position();
+        s.interval = review.position() / 1000.0;
+        s.ease = review.position() / 1000.0;
+        s.due = review.string();
+        validateReview(s);
+    }
+    if (review.more()) throw StoreError(StoreProblem::invalid);
     Payload blocks(query.string(7));
     while (blocks.more()) result.blocks.push_back(blocks.number());
     const auto styles = query.string(11);
@@ -139,8 +154,8 @@ void checkpointNote(sqlite3* db, NoteId noteId, bool safety) {
     if (!loadNote(db, noteId, note)) throw StoreError(StoreProblem::conflict);
     Statement insert(db, R"sql(
         INSERT INTO revisions (note_id,revision,safety,title,body_utf8,caret_u16,first_visible_u16,
-                               legacy_first_visible_line,block_ids,spans,appearance,source,styles,manual_title,annotations)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                               legacy_first_visible_line,block_ids,spans,appearance,source,styles,manual_title,annotations,review)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(note_id,revision) DO UPDATE SET safety=max(revisions.safety,excluded.safety)
     )sql");
     insert.bind(1, note.id);
@@ -173,6 +188,18 @@ void checkpointNote(sqlite3* db, NoteId noteId, bool safety) {
         for (const auto c : a.context) number(marks, c);
     }
     insert.bind(15, marks);
+    std::string review;
+    for (const auto& a : note.annotations) {
+        if (!a.question) continue;
+        number(review, a.review.key);
+        number(review, a.review.reviews);
+        number(review, a.review.lapses);
+        number(review, std::llround(a.review.interval * 1000));
+        number(review, std::llround(a.review.ease * 1000));
+        number(review, static_cast<std::int64_t>(a.review.due.size()));
+        review += a.review.due;
+    }
+    insert.bind(16, review);
     insert.next();
 
     Statement prune(db, R"sql(
@@ -186,7 +213,7 @@ void checkpointNote(sqlite3* db, NoteId noteId, bool safety) {
         DELETE FROM revisions WHERE id IN (
             SELECT id FROM (
                 SELECT id, SUM(length(CAST(body_utf8 AS BLOB)) + length(CAST(block_ids AS BLOB)) +
-                               length(CAST(spans AS BLOB)) + length(CAST(title AS BLOB)) + length(styles) + length(CAST(annotations AS BLOB)) +
+                               length(CAST(spans AS BLOB)) + length(CAST(title AS BLOB)) + length(styles) + length(CAST(annotations AS BLOB)) + length(review) +
                                coalesce(length(CAST(manual_title AS BLOB)),0) +
                                length(CAST(source AS BLOB)) + length(CAST(appearance AS BLOB))) OVER (
                     ORDER BY safety DESC,id DESC

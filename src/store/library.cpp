@@ -263,6 +263,10 @@ void counts(sqlite3* db, Page& page) {
     }
     Statement trashed(db,"SELECT count(*) FROM notes WHERE deleted_utc IS NOT NULL");
     if (trashed.next()) page.trashed = static_cast<int>(trashed.number(0));
+    Statement due(db,"SELECT count(*) FROM anchors a JOIN notes n ON n.id=a.note_id WHERE a.question=1 AND "
+                     "a.block_id IS NOT NULL AND a.review_key<>0 AND n.deleted_utc IS NULL AND "
+                     "(a.due_utc IS NULL OR a.due_utc<=datetime('now'))");
+    if (due.next()) page.due = static_cast<int>(due.number(0));
 }
 }
 

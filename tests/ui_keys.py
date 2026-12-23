@@ -64,6 +64,7 @@ def journey(h, results):
     send(get_item(settings_view(frame), SECTION), BM_CLICK, 0, 0)
     post(show, BM_CLICK, 0, 0)
     panel = sheet("Keyboard shortcuts")
+    until(lambda: focus(app) == get_item(panel, FILTER), "search has focus again")
     press(focus(app), VK_RETURN)
     gone(panel, "Enter closes")
     h.close(app, frame)

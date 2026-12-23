@@ -52,7 +52,15 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - [ ] Ctrl+Tab and back/forward, on `ui/u6-ctrl-tab`. Built. Tick it after the desktop checks: Ctrl+Tab on a real keyboard, Narrator reading the rows, high contrast, and 150 % and 200 % scaling.
   - [ ] Version history with differences, on `ui/u6-version-history`. Built. Tick it after the desktop checks: Narrator on the list, the summary and the changes, high contrast, the list and buttons by mouse, and 150 % and 200 % scaling.
   - [ ] Automatic backups, on `ui/u6-auto-backups`. Built. Tick it after the desktop checks: a day of normal use with the real 60 seconds, a OneDrive folder chosen in the dialog, Narrator on the settings and the toast, high contrast, and 150 % and 200 % scaling.
-- [ ] U7 Feedback, first run, cleanup and release.
+- [ ] **U7 Feedback, first run, cleanup and release.** Steps 1–6 are built, each on its own branch cut from the one before. Evidence is in [progress](PROGRESS.md#ui-u7).
+  - [ ] Undo toasts, on `ui/u7-undo`. Built. Tick it after the desktop checks: Narrator reading the toast, and Undo by mouse after removing a notebook.
+  - [ ] Save error banner, on `ui/u7-save-banner`. Built. Tick it after the desktop checks: Narrator announcing it once, high contrast, and 150 % and 200 % scaling.
+  - [ ] Empty states, on `ui/u7-empty-states`. Built. Tick it after the desktop checks: Narrator, high contrast, and the action buttons by mouse.
+  - [ ] First-run welcome, on `ui/u7-welcome`. Built. Tick it after the desktop checks: a real new profile where Ctrl+Alt+N is free, so the card shows its keycaps; Narrator through the cards; high contrast.
+  - [ ] Keyboard sheet and Settings section, on `ui/u7-keyboard`. Built. Tick it after the desktop checks: Ctrl+/ on a keyboard where `/` is on another key, Narrator on the list, dark and high contrast.
+  - [ ] Quick Note, on `ui/u7-quick-note`. Built. Tick it after the desktop checks: Keep on top over other programs, the notebook menu by mouse, Open in Paperly from Ctrl+Alt+N, Narrator, high contrast, and 150 % and 200 % scaling.
+  - [ ] Delete the old UI. Waits for the open desktop checks of U0–U2 and U4–U6, because classic is the way back until then.
+  - [ ] Release 0.9.0. Waits for the step above; the qualification list is in the [plan](docs/UI-REBUILD.md).
 
 ## Phase Eight / Release qualification in progress
 

@@ -1,5 +1,26 @@
 # Paperly progress
 
+<a id="ui-u7"></a>
+## UI rebuild U7 / Feedback, first run and Quick Note / 23 December 2026
+
+**Steps 1–6 are built in `chrome=new`, each on its own branch: `ui/u7-undo`, `ui/u7-save-banner`, `ui/u7-empty-states`, `ui/u7-welcome`, `ui/u7-keyboard` and `ui/u7-quick-note`. `chrome=classic` stays the default and passed every existing suite. Deleting the old UI and releasing 0.9.0 wait for the open desktop checks of the earlier phases.**
+
+- **Undo toasts:** a moved note, a removed notebook and a note moved to Trash come back from the toast, or with Ctrl+Z in the library. A notebook returns with its notes, order and paper. No schema change.
+- **Save banner:** above the paper, with the reason, Retry and Save a copy, until the save works.
+- **Empty states:** each empty place says what goes there and has one action.
+- **Welcome:** three cards on one sheet, once, over an empty library only.
+- **Keyboard sheet:** Ctrl+/ lists every shortcut with a search field. Settings has a Keyboard section that opens it.
+- **Quick Note:** its notebook and Keep on top in the title bar; Open in Paperly and Done below. Settings chooses the notebook it opens in.
+- **Fixed on the way:** the Sort button beside the Inbox heading did nothing on a click since U6. Text typed while a new paper default was being stored was lost; it now waits and is kept.
+
+### Checks
+
+- **Debug ([log](out/ui-u7-gcc-debug/evidence/results.log)).** `verify_x64.py --prefix ui-u7` passed, with 16 CTest suites and 100 capture cycles.
+- **Release ([log](out/ui-u7-gcc-release/evidence/results.log), [rest](out/ui-u7-gcc-release/evidence/results-rest.log)).** Every check passed, but not in one run. The verifier stopped at `ui_keys.py`, which pressed Enter before the sheet had the focus. Sending Enter to the button behind the sheet on purpose gave the same result, so the test was corrected and the program was not changed. That check and all after it then ran in order and passed.
+- **Budgets in Release:** palette search p95 32.2 ms, note switch p95 45.5 ms, typing to paint p95 7.6 ms (one paint of 32.7 ms), 100 capture cycles at p95 paste 57.3 ms.
+- **Quick Note against U6** ([first](out/ui-u7-evidence/quick-paired/comparison-1.json) and [second](out/ui-u7-evidence/quick-paired/comparison-2.json) run, 30 starts of each in turn): ready for typing after a median of 63.8 ms against 63.8, and 68.2 against 66.8. The slowest starts were slower in both runs: p95 86.1 against 69.6, and 90.8 against 81.2, with one start at 151 ms. The p95 budget is 150 ms. The cause was not looked for.
+- **Not checked:** everything under U7 in [TODO](TODO.md#ui-rebuild--plan) that needs a person at the desktop, such as Narrator, high contrast, scaling and Keep on top over other programs.
+
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 23 December 2026
 

@@ -261,7 +261,7 @@ U4 removes every `DIALOGEX` box from `Paperly.rc`. Each one becomes an in-place 
 - Editing waits while the Export sheet is open. The notes are copied again only when the selection or order changes; a format option only renders again.
 - Confirmations that were message boxes are sheets too. U7 still turns some of them into Undo toasts.
 - Sheets use Windows 11's own corner radius instead of 12 DIP; on Windows 10 their corners are square.
-- Automatic backups came in U6. The notebook Quick Note opens in, and the Keyboard section, wait for U7.
+- Automatic backups came in U6. The notebook Quick Note opens in, and the Keyboard section, came in U7.
 - Settings offers Notebook, Clean and Study for new notebooks. Night is the dark theme, so it is the Dark choice.
 
 ## Phase U5 · Study and spaced review
@@ -394,6 +394,18 @@ U7 finishes the edges people notice, deletes the old UI, and qualifies Paperly 0
 5. **Keyboard sheet** (Ctrl+/): every shortcut from `Commands`, searchable.
 6. **Quick Note** (board 6): notebook picker in its title bar, “Keep on top” pin, Done (Ctrl+Enter) as the one primary button, “Open in Paperly”.
 7. **Delete the old UI**: the `chrome` flag, the classic menu code, the old `Panels` controls, the remaining dialogs, and their tests.
+
+**Status (23 December 2026).** Items 1–6 are built on `ui/u7-undo`, `ui/u7-save-banner`, `ui/u7-empty-states`, `ui/u7-welcome`, `ui/u7-keyboard` and `ui/u7-quick-note`, each cut from the one before. Item 7 and the release wait for the open desktop checks of the earlier phases, because `chrome=classic` is the way back until then. Evidence is in [progress](../PROGRESS.md#ui-u7). Deviations:
+
+- Removing a notebook still asks one question, because it has to know where the notes go. The toast then undoes either answer, and the notebook comes back with its notes, order and paper. No schema change.
+- Ctrl+Z runs a toast's Undo only while the library has the focus. In the page it undoes typing, as always.
+- The welcome shows only over an empty library, so an upgrade never sees it. No paper is chosen in advance: Start writing without a choice changes nothing. A chosen paper becomes the default of Inbox, and Night also sets the dark theme.
+- When Ctrl+Alt+N could not be registered, the welcome's first card points to Settings instead of naming a shortcut that does not work.
+- The Keyboard section of Settings opens the sheet, so there is one list. Shortcuts cannot be changed there, apart from the Quick Note one.
+- Quick Note's title bar has only Close. Choosing a notebook there is for that note; the one it opens in is chosen in Settings. A chosen notebook that is removed falls back to Inbox, and Undo brings the choice back.
+- Open in Paperly gives the window the library's own size and place and stays on the note. Ctrl+O does the same.
+- Keep on top lasts for that Quick Note and is not remembered.
+- In a narrow Quick Note, Open in Paperly leaves the footer; it stays in the palette and on Ctrl+O.
 
 **Release qualification**
 

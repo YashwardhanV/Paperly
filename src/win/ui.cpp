@@ -91,7 +91,7 @@ std::wstring friendlyDate(const SYSTEMTIME& local, const SYSTEMTIME& now) {
     return text;
 }
 
-std::wstring friendlyDate(const std::string& utc) {
+std::optional<SYSTEMTIME> localTime(const std::string& utc) {
     unsigned year{}, month{}, day{}, hour{}, minute{}, second{};
     if (std::sscanf(utc.c_str(), "%u-%u-%u %u:%u:%u", &year, &month, &day, &hour, &minute, &second) != 6) return {};
     SYSTEMTIME universal{};
@@ -101,10 +101,17 @@ std::wstring friendlyDate(const std::string& utc) {
     universal.wHour = static_cast<WORD>(hour);
     universal.wMinute = static_cast<WORD>(minute);
     universal.wSecond = static_cast<WORD>(second);
-    SYSTEMTIME local{}, now{};
+    SYSTEMTIME local{};
     if (!SystemTimeToTzSpecificLocalTimeEx(nullptr, &universal, &local)) return {};
+    return local;
+}
+
+std::wstring friendlyDate(const std::string& utc) {
+    const auto local = localTime(utc);
+    if (!local) return {};
+    SYSTEMTIME now{};
     GetLocalTime(&now);
-    return friendlyDate(local, now);
+    return friendlyDate(*local, now);
 }
 
 std::wstring capitals(std::wstring text) {

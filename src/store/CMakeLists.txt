@@ -14,7 +14,7 @@ target_compile_definitions(paperly_sqlite PRIVATE SQLITE_ENABLE_FTS5 SQLITE_OMIT
 
 add_library(paperly_store STATIC
     store.cpp note_store.cpp document_store.cpp editor_document.cpp
-    history.cpp library.cpp migration.cpp library_file.cpp shortcuts.cpp markdown.cpp schedule.cpp)
+    history.cpp library.cpp migration.cpp library_file.cpp shortcuts.cpp markdown.cpp schedule.cpp compare.cpp)
 target_include_directories(paperly_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(paperly_store PRIVATE NOMINMAX)
 target_link_libraries(paperly_store PUBLIC paperly_sqlite)

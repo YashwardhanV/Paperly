@@ -50,7 +50,7 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - [ ] Pin and Today, with their sidebar rows and Ribbons, on `ui/u6-pin-today`. Built. Tick it after the desktop checks: Narrator on a pinned row and the Today row, high contrast, the row menu and the notebook menu in Settings by hand, and AltGr+P on a keyboard where it types a letter.
   - [ ] Sort Inbox, on `ui/u6-sort-inbox`. Built. Tick it after the desktop checks: Narrator going through a few notes, high contrast, the Sort button and the notebook cards by mouse, and 150 % and 200 % scaling.
   - [ ] Ctrl+Tab and back/forward, on `ui/u6-ctrl-tab`. Built. Tick it after the desktop checks: Ctrl+Tab on a real keyboard, Narrator reading the rows, high contrast, and 150 % and 200 % scaling.
-  - [ ] Version history with differences.
+  - [ ] Version history with differences, on `ui/u6-version-history`. Built. Tick it after the desktop checks: Narrator on the list, the summary and the changes, high contrast, the list and buttons by mouse, and 150 % and 200 % scaling.
   - [ ] Automatic backups.
 - [ ] U7 Feedback, first run, cleanup and release.
 

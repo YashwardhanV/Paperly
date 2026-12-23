@@ -40,6 +40,8 @@ struct ChromeFonts {
 // "today 9:41", "yesterday", "8 Dec" or "8 Dec 2024", in local time, from SQLite
 // UTC text such as "2026-12-08 09:41:00". Empty when the text is not a time.
 std::wstring friendlyDate(const std::string& utc);
+// SQLite UTC text as local time. Nothing when the text is not a time.
+std::optional<SYSTEMTIME> localTime(const std::string& utc);
 std::wstring friendlyDate(const SYSTEMTIME& local, const SYSTEMTIME& now);
 // Capitals for an 11.5 caps label.
 std::wstring capitals(std::wstring text);

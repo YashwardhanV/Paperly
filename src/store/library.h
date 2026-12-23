@@ -1,5 +1,6 @@
 #pragma once
 
+#include "compare.h"
 #include "note.h"
 #include <filesystem>
 #include <functional>
@@ -52,6 +53,9 @@ struct LibraryQuery {
     bool ribbons{};
     // U6: only Page suggested, the notebook whose notes are most like this one.
     NoteId suggestFor{};
+    // U6: only Page version, this version of the note versionOf against the note as last saved.
+    NoteId versionOf{};
+    std::int64_t version{};
 };
 struct Hit {
     NoteId note{}, notebook{};
@@ -77,6 +81,12 @@ struct LinkTarget {
     bool trashed{}, gone{};
     bool operator==(const LinkTarget&) const = default;
 };
+// An earlier version of a note, to look at before restoring it (U6).
+struct VersionPage {
+    std::string title;
+    Appearance look;
+    Comparison comparison;
+};
 struct Page {
     std::vector<Notebook> books;
     std::vector<Hit> hits;
@@ -88,6 +98,7 @@ struct Page {
     int marked{};  // Live notes with a ribbon (U6).
     std::vector<LinkTarget> targets;
     NoteId suggested{};  // With LibraryQuery::suggestFor; 0 when nothing is alike.
+    std::optional<VersionPage> version{};  // Empty when the version or the note is gone.
 };
 // Note info (U4): when a note was first and last saved, and how many versions it keeps.
 struct NoteFacts {

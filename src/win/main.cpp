@@ -30,6 +30,7 @@
 #include "preferences.h"
 #include "review_view.h"
 #include "sort_view.h"
+#include "versions_view.h"
 #include "trail.h"
 #include "schedule.h"
 #include "settings_view.h"
@@ -1016,6 +1017,7 @@ private:
         revisionBar_.restyle();
         review_.restyle();
         sort_.restyle();
+        versions_.restyle();
         findBar_.restyle();
         toast_.restyle();
         formatBar_.restyle();
@@ -1224,6 +1226,7 @@ private:
             else if (wParam == static_cast<WPARAM>(Channel::links)) linkRowsReady(static_cast<std::uint64_t>(lParam));
             else if (wParam == static_cast<WPARAM>(Channel::backlinks)) linksReady(static_cast<std::uint64_t>(lParam));
             else if (wParam == static_cast<WPARAM>(Channel::sort)) sortSuggested(static_cast<std::uint64_t>(lParam));
+            else if (wParam == static_cast<WPARAM>(Channel::versions)) versionRead(static_cast<std::uint64_t>(lParam));
             return 0;
         case pageMessage:
             if (panels_.receive()) {
@@ -1299,8 +1302,8 @@ private:
         const auto mode = library_.mode(width);
         if (!normal || mode != LibraryMode::drawer) library_.drawerOpen = false;
         const bool docked = normal && !libraryHidden_ && mode != LibraryMode::drawer;
-        // Settings, Review and revision mode take the note list's place beside the sidebar.
-        const int left = docked ? (settingsOpen_ || reviewOpen_ || sortOpen_ || revision_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
+        // Settings, Review, Version history and revision mode take the note list's place beside the sidebar.
+        const int left = docked ? (settingsOpen_ || reviewOpen_ || sortOpen_ || versionsOpen_ || revision_ ? library_.sidebarWidth(width) : library_.width(width)) : 0;
         if (docked) library_.place(0, band, left, height - band, mode);
         else if (normal && library_.drawerOpen) library_.place(0, band, std::min(dip(356), width - dip(40)), height - band, mode);
         else library_.place(0, 0, 0, 0, mode);
@@ -1319,7 +1322,7 @@ private:
         if (dock) panels_.right = 0;
         const int columnRight = width - panels_.right;
         const int column = std::max(0, columnRight - left);
-        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_ || reviewOpen_ || sortOpen_;
+        const bool overlay = (panels_.right && column < dip(310)) || settingsOpen_ || reviewOpen_ || sortOpen_ || versionsOpen_;
         ShowWindow(editor_, overlay ? SW_HIDE : SW_SHOWNA);
         const bool compact = column < dip(540);
         // Margin chips need 36 DIP to the left of the text; Study paper keeps a wide margin.
@@ -1394,6 +1397,7 @@ private:
         if (settingsOpen_) settings_.place(left, band, width - left, height - band);
         if (reviewOpen_) review_.place(left, band, width - left, height - band);
         if (sortOpen_ && !sortWaiting_) sort_.place(left, band, width - left, height - band);
+        if (versionsOpen_) versions_.place(left, band, width - left, height - band);
         if (dock) study_.place(left, height - dockHeight, width - left, dockHeight, true);
         else if (panels_.right) study_.place(columnRight, band, width - columnRight, height - band, false);
         else study_.hide();
@@ -1417,6 +1421,7 @@ private:
         if (settingsOpen_ && settings_.keyboard(message)) return true;
         if (reviewOpen_ && review_.keyboard(message)) return true;
         if (sortOpen_ && sort_.keyboard(message)) return true;
+        if (versionsOpen_ && versions_.keyboard(message)) return true;
         if (revision_ && revisionKey(message)) return true;
         if (study_.keyboard(message)) return true;
         if (message.message != WM_KEYDOWN) return false;
@@ -1470,7 +1475,21 @@ private:
             sort_.run(id == pinCommand ? sortPinId : sortTrashId);
             return true;
         }
-        if (settingsOpen_ || reviewOpen_ || sortOpen_) {
+        if (versionsOpen_) {
+            if (id == historyCommand) {
+                closeVersions();
+                return true;
+            }
+            if (id == copyCommand) {
+                versions_.copy();
+                return true;
+            }
+            // The page is for reading: a key that edits must not reach the note behind it.
+            if (id == undoCommand || id == redoCommand || id == cutCommand || id == pasteCommand || id == pasteCode ||
+                (id >= roleBase && id <= checklistCommand) || (id >= alignBase && id <= unnestCommand) ||
+                (id >= italicCommand && id <= highlightCommand)) return true;
+        }
+        if (settingsOpen_ || reviewOpen_ || sortOpen_ || versionsOpen_) {
             switch (id) {
             case newPage: case rowNewNote: case openHit: case rowOpen: case rowRestore: case inboxCommand:
             case listDrawer: case findCommand: case focusCommand: case quickCommand: case exportCommand:
@@ -1712,10 +1731,12 @@ private:
         if (backlinks_.handle() && shownStyle(backlinks_.handle())) areas.push_back(backlinks_.target());
         if (reviewOpen_) areas.push_back(review_.handle());
         if (sortOpen_) areas.push_back(sort_.handle());
+        if (versionsOpen_) areas.push_back(versions_.handle());
         if (study_.created() && shownStyle(study_.handle())) areas.push_back(study_.target());
         if (areas.empty()) return;
         const auto focus = study_.hasFocus() ? study_.target() : reviewOpen_ && review_.hasFocus() ? review_.handle() :
                            sortOpen_ && sort_.hasFocus() ? sort_.handle() :
+                           versionsOpen_ && versions_.hasFocus() ? versions_.handle() :
                            backlinks_.hasFocus() ? backlinks_.target() : GetFocus();
         auto i = static_cast<std::size_t>(std::ranges::find(areas, focus) - areas.begin());
         if (i == areas.size()) {
@@ -1727,6 +1748,7 @@ private:
         else if (next == formatBar_.toolbar()) formatBar_.focus();
         else if (reviewOpen_ && next == review_.handle()) review_.focus();
         else if (sortOpen_ && next == sort_.handle()) sort_.focus();
+        else if (versionsOpen_ && next == versions_.handle()) versions_.focus();
         else SetFocus(next);
     }
 
@@ -2207,6 +2229,7 @@ private:
         closeSettings();
         closeReview();
         closeSort();
+        closeVersions();
     }
 
     void indicateMarks() {
@@ -2740,6 +2763,66 @@ private:
         }
         panels_.refresh();
         sort_.done();
+    }
+
+    // ---- chrome=new U6: Version history -----------------------------------------------------
+    // The open note was saved before its versions were listed, so the library holds what is on the page.
+    void openVersions(const std::vector<RevisionInfo>& revisions) {
+        closePages();
+        if (focus_) toggleFocus();
+        ensurePalette();  // It gives the reader its folder.
+        if (!versions_.created()) versions_.create(window_, theme_, chromeFonts_, VersionsView::Host{
+            [this](std::int64_t version) {
+                LibraryQuery query;
+                query.versionOf = note_.id;
+                query.version = version;
+                reader_.request(Channel::versions, query);
+            },
+            [this](std::int64_t version) {
+                if (working_ || !organizeReady()) return false;
+                enableEditing(false);
+                Work work;
+                work.operation = Operation::restoreNote;
+                work.note.id = note_.id;
+                work.revisionId = version;
+                work.batch = newToken();
+                submit(std::move(work));
+                return true;
+            },
+            [this] {
+                closeVersions();
+                SetFocus(editor_);
+            },
+            [this](const char* mark) { trace_.mark(mark); }});
+        if (palette_.isOpen()) palette_.close();
+        closePopups();
+        if (findBar_.visible()) findBar_.close();
+        library_.drawerOpen = false;
+        panels_.studying = false;
+        versionsOpen_ = true;
+        library_.aside(historyCommand);
+        const auto& text = document_.text();
+        versions_.open(revisions, std::ranges::count_if(text, [](char16_t c) { return (c & 0xfc00) != 0xdc00; }));
+        layout();
+        versions_.focus();
+        trace_.mark("VersionsOpen");
+    }
+
+    void closeVersions() {
+        if (!versionsOpen_) return;
+        versionsOpen_ = false;
+        reader_.cancel(Channel::versions);
+        const bool focused = versions_.hasFocus();
+        versions_.hide();
+        library_.aside(0);
+        layout();
+        if (focused && shownStyle(editor_)) SetFocus(editor_);
+        trace_.mark("VersionsClosed");
+    }
+
+    void versionRead(std::uint64_t serial) {
+        auto result = reader_.take(Channel::versions, serial);
+        if (result && versionsOpen_) versions_.show(result->page ? std::move(result->page->version) : std::nullopt);
     }
 
     void gradeQuestion(const DueQuestion& q, const ReviewState& state) {
@@ -3728,6 +3811,7 @@ private:
     }
 
     void changed() {
+        closeVersions();  // It compares with the saved text.
         dropPasteToast();
         if (!quick_) indicateMarks();
         updateMargin();
@@ -4143,6 +4227,7 @@ private:
             // Review was waiting for this save: the page, with Retry, matters more.
             if (reviewWaiting_) closeReview();
             if (sortWaiting_ || sorting) closeSort();
+            closeVersions();
             errorActions(true);
             if (conflict_) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
             if (result.operation != Operation::load) enableEditing(true);
@@ -4345,6 +4430,7 @@ private:
 
     void replace(const std::optional<Note>& note) {
         endRevision();
+        closeVersions();
         dropPasteToast();
         note_ = note.value_or(Note{});
         resumePending_ = false;
@@ -4684,6 +4770,7 @@ private:
             status(L"No earlier versions have been saved.");
             return;
         }
+        if (modern()) return openVersions(revisions);
         const auto menu = CreatePopupMenu();
         for (std::size_t i = 0; i < revisions.size(); ++i) {
             const auto& revision = revisions[i];
@@ -5856,6 +5943,8 @@ private:
     bool reviewOpen_{}, reviewWaiting_{};
     SortView sort_;
     bool sortOpen_{}, sortWaiting_{}, sortEmptied_{};
+    VersionsView versions_;
+    bool versionsOpen_{};
     NoteId sorting_{}, sortAsked_{};  // The note a write from Sort Inbox is about, and the one a suggestion is for.
     std::int64_t openKey_{};
     std::string dueDay_;

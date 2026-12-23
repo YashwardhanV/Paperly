@@ -1,9 +1,9 @@
 # Paperly progress
 
 <a id="ui-u6"></a>
-## UI rebuild U6 / New features / 22 December 2026
+## UI rebuild U6 / New features / 23 December 2026
 
-**Seven of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, and Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so are the other two features.**
+**Eight of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, and Version history on `ui/u6-version-history`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so is the last feature, automatic backups.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -25,6 +25,8 @@
 - **Suggested notebook:** the one with the most matches for the note's five rarest words, found on the reader thread. No schema change.
 - **Ctrl+Tab:** the last 8 notes while Ctrl is held, the open one first. One press swaps between two notes. What you typed is saved first.
 - **Back and forward:** Alt+← and Alt+→ through the notes opened in this session, with the caret where it was. Notes in Trash are passed over.
+- **Version history:** a page with the note's versions by day, each with its time and how much longer or shorter it is than now. The chosen version shows read-only on its own paper, with added text underlined in green and removed text struck in red. F3 goes through the changes. Restore makes a new revision, and what it replaced becomes a version.
+- **How it compares:** paragraphs by block id, then by text, then words. It runs on the reader thread. No schema change.
 
 ### U6 exit gate
 
@@ -60,8 +62,12 @@
 - **The list on 10,000 notes** (Release, 30 openings) takes 2.8 ms, p95 6.0 ms. One opening took 99 ms, and one in Debug 119 ms. Neither came back in 60 more, all under 5 ms; the cause was not found.
 - **A fault found by its test and fixed:** Alt+← from a new, unsaved note saved the note but lost the way forward to it.
 
+- **Version history ([Debug log](out/ui-u6-versions-gcc-debug/evidence/results.log), [Release log](out/ui-u6-versions-gcc-release/evidence/results.log)).** Every step of `verify_x64.py` passed in both, with 15 CTest suites; `ui_versions.py` passed in Debug after its test fix below. The steps were started by a separate runner that ran the untimed ones four at a time and the Release timings alone, not by the script itself. [`tests/ui_versions.py`](tests/ui_versions.py) covers days and sizes, changes, F3, keys that must not reach the note, restore and back, a pruned version, a busy library with Retry, a small window, Quick Note, classic, and screenshots in light and dark. In Release: palette search p95 33.6 ms, note switch p95 48.7 ms, typing to paint p95 6.3 ms, 100 capture cycles at p95 paste 55.3 ms.
+- **The comparison itself:** `ui_compare` rebuilds both texts from 20,000 random pairs of notes with no difference. Two comparisons of 20,000 paragraphs and one long paragraph took 0.9 s together in Debug. How long the page takes to show a very large note was not measured.
+
 ### Runs that did not count
 
+- The first Debug run for Version history failed in `ui_versions.py`, with a typed space missing. The test sent its command past keys still in the queue. With the command queued like real input, 247 tries lost nothing. The test now waits for its typing, and passed 3 of 3 on each build.
 - The first Release run for Sort Inbox stopped in `ui_sort.py`. The test typed before the notebook list's filter had the focus, so Enter took the first notebook. The test now waits for the filter; it passed 3 of 3 on each build, and the full Release run was repeated.
 - The first Release run for Pin and Today stopped in `export_ui.py`. A sheet is shown an instant before it blocks the one below, and the test looked in between. The app takes no input in that instant. The test now waits, and the full Release run was repeated.
 
@@ -78,6 +84,7 @@
 - Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
 - Narrator on a pinned row, Today and Ribbons, and those rows in high contrast on a real desktop.
 - The notebook menu in Settings by mouse, and AltGr+P on a keyboard where it types a letter. The code for it has no test, because that needs another keyboard layout.
+- Narrator going through Version history, that page in high contrast on a real desktop, and its list and buttons by mouse.
 - Ctrl+Tab on a real keyboard, Narrator reading its rows, and the list in high contrast on a real desktop.
 - Narrator going through Sort Inbox, that page in high contrast on a real desktop, and its cards and the Sort button by mouse.
 - Narrator on the `[[` list, a link and “Linked from”; links in high contrast on a real desktop and in EPUB readers.

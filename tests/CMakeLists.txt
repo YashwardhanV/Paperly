@@ -96,3 +96,10 @@ target_compile_definitions(paperly_schedule_test PRIVATE NOMINMAX)
 target_link_libraries(paperly_schedule_test PRIVATE paperly_store)
 paperly_first_party(paperly_schedule_test)
 add_test(NAME ui_schedule COMMAND paperly_schedule_test)
+
+# U6: an earlier version read against the note as it is now.
+add_executable(paperly_compare_test compare_test.cpp)
+target_compile_definitions(paperly_compare_test PRIVATE NOMINMAX)
+target_link_libraries(paperly_compare_test PRIVATE paperly_store)
+paperly_first_party(paperly_compare_test)
+add_test(NAME ui_compare COMMAND paperly_compare_test)

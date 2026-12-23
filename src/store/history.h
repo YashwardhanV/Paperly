@@ -10,6 +10,7 @@ struct RevisionInfo {
     std::int64_t number{};
     std::string created;
     std::string title;
+    std::int64_t characters{};  // Of the text, line breaks included.
 };
 
 std::vector<RevisionInfo> listRevisions(sqlite3* db, NoteId note);

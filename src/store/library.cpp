@@ -673,6 +673,16 @@ Page browse(const std::filesystem::path& directory, const LibraryQuery& query,
         links(db,query.linksOf,page);
         return page;
     }
+    if (query.versionOf > 0) {
+        Note then, now;
+        if (!loadNote(db,query.versionOf,now) || !loadRevision(db,query.versionOf,query.version,then)) return page;
+        Statement look(db,"SELECT appearance FROM notebooks WHERE id=?");
+        look.bind(1,then.notebook);
+        const auto paper = then.appearance ? then.appearance : look.next() ? decodeAppearance(look.string(0)) : std::nullopt;
+        page.version = VersionPage{then.manualTitle.empty() ? then.title : then.manualTitle,paper.value_or(Appearance{}),
+                                   compareNotes(then,now)};
+        return page;
+    }
     page.books = notebooks(db);
     if (query.suggestFor > 0) {
         page.suggested = suggestion(db,query.suggestFor,page.books);

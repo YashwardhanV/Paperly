@@ -73,10 +73,10 @@ std::string encodeSpans(const Note& note) {
 }
 
 std::vector<RevisionInfo> listRevisions(sqlite3* db, NoteId note) {
-    Statement query(db, "SELECT id,revision,created_utc,title FROM revisions WHERE note_id=? ORDER BY revision DESC");
+    Statement query(db, "SELECT id,revision,created_utc,title,length(body_utf8) FROM revisions WHERE note_id=? ORDER BY revision DESC");
     query.bind(1, note);
     std::vector<RevisionInfo> result;
-    while (query.next()) result.push_back({query.number(0), query.number(1), query.string(2), query.string(3)});
+    while (query.next()) result.push_back({query.number(0), query.number(1), query.string(2), query.string(3), query.number(4)});
     return result;
 }
 

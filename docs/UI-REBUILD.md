@@ -330,7 +330,7 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [x] Renaming or moving a linked note keeps every link; backlinks update within one save.
 - [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (22 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, and Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`; the other two features are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (23 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, and Version history on `ui/u6-version-history`; automatic backups are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
 - The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. Links come back as links only in the library they were copied from.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
@@ -366,6 +366,13 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - “Switch note” in the command list opens the same list without Ctrl held, for the arrows, Enter, Esc or a click.
 - Windows keeps Ctrl+Esc for Start, so with Ctrl held Esc opens Start, which also closes the list.
 - Back and forward work as in a browser: opening another note drops what was ahead. They pass over notes in Trash. A new note counts once it is saved. All of it is forgotten when Paperly closes.
+- Version history saves the open note first, so “now” is what is on the page. The size is in characters against the note now.
+- “Added” means added since that version, and “removed” means removed since. Restoring undoes both.
+- A paragraph that moved shows as removed in one place and added in the other. A paragraph with little left of its old words shows whole, the old one and then the new one.
+- The same words in another style, such as bold or a ticked item, get a dotted underline. The board has no mark for that. Another title, paper, source, ribbon or question is only named in the line above the text.
+- So that an underline means one thing, links on this page are not underlined and done items are not struck through.
+- When a comparison would take too long, the rest is marked by whole paragraphs, not words.
+- Restore asks nothing, because the text it replaces is kept as a version.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

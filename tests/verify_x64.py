@@ -96,6 +96,7 @@ def main():
             run(sys.executable, ROOT / "tests/ui_undo.py", exe, evidence / "ui-undo")
             run(sys.executable, ROOT / "tests/ui_banner.py", exe, evidence / "ui-banner")
             run(sys.executable, ROOT / "tests/ui_empty.py", exe, evidence / "ui-empty")
+            run(sys.executable, ROOT / "tests/ui_welcome.py", exe, evidence / "ui-welcome")
             if config == "Release":
                 run(sys.executable, ROOT / "tests/ui_backup.py", exe, evidence / "ui-backup-speed", "benchmark")
             run(sys.executable, ROOT / "tests/ui_sheets.py", exe, evidence / "ui-sheets", "journey", "screens")

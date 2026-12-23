@@ -59,6 +59,7 @@ Preferences Preferences::load(const std::filesystem::path& ini) {
     p.toolbar = read(ini, L"toolbar", 1) != 0;
     p.hideToolbar = read(ini, L"hideToolbar", 1) != 0;
     p.autoformat = read(ini, L"autoformat", 1) != 0;
+    p.welcomed = read(ini, L"welcomed", 0) != 0;
     const int paper = read(ini, L"newPaper", -1);
     p.newPaper = paper >= 0 && paper <= 2 ? paper : -1;
     p.shortcut = std::clamp(read(ini, L"shortcut", 0), 0, 2);
@@ -80,6 +81,7 @@ void Preferences::save(const std::filesystem::path& ini) const {
     write(ini, L"toolbar", toolbar);
     write(ini, L"hideToolbar", hideToolbar);
     write(ini, L"autoformat", autoformat);
+    write(ini, L"welcomed", welcomed);
     write(ini, L"newPaper", newPaper);
     write(ini, L"shortcut", shortcut);
     WritePrivateProfileStringW(L"Editor", L"journal", std::to_wstring(journal).c_str(), ini.c_str());

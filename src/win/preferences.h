@@ -17,6 +17,7 @@ struct Preferences {
     bool modern{};         // chrome=new
     // chrome=new only.
     bool toolbar{true}, hideToolbar{true}, autoformat{true};
+    bool welcomed{};       // The first-run sheet was shown, or was not needed
     int newPaper{-1};      // New notebooks: -1 copies Inbox; 0 Notebook, 1 Clean, 2 Study
     int shortcut{};        // Quick Note from anywhere: 0 Ctrl+Alt+N, 1 Ctrl+Alt+Shift+N, 2 off
 

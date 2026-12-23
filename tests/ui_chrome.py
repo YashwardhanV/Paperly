@@ -67,10 +67,10 @@ class Variant(C.Structure):
                 ("value", C.c_longlong), ("extra", C.c_void_p)]
 
 
-def modern(h):
-    """Turns on chrome=new for this test profile."""
+def modern(h, welcomed=True):
+    """Turns on chrome=new for this test profile, past its first-run sheet."""
     h.library.mkdir(parents=True, exist_ok=True)
-    (h.library / "writing.ini").write_text("[Editor]\nchrome=new\n", encoding="utf-16")
+    (h.library / "writing.ini").write_text("[Editor]\nchrome=new\n" + "welcomed=1\n" * welcomed, encoding="utf-16")
 
 
 def count(control):

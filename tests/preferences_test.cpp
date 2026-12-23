@@ -39,7 +39,7 @@ int main() {
     // A missing file gives the defaults: classic, Follow system, motion Follow Windows, 100 %.
     auto p = Preferences::load(ini);
     require(!p.modern && p.theme == systemTheme && p.motion == 0 && p.zoom == 100, "defaults");
-    require(p.toolbar && p.hideToolbar && p.autoformat && p.newPaper == -1 && p.shortcut == 0 && p.journal == 0, "chrome=new defaults");
+    require(p.toolbar && p.hideToolbar && p.autoformat && p.newPaper == -1 && p.shortcut == 0 && p.journal == 0 && !p.welcomed, "chrome=new defaults");
 
     // Out-of-range values are clamped or ignored.
     write(ini, "[Editor]\r\nchrome=new\r\ntheme=999\r\nmotion=7\r\nzoom=10\r\nnewPaper=3\r\nshortcut=9\r\njournal=-4\r\nautoformat=0\r\n");
@@ -56,6 +56,7 @@ int main() {
     p.hideToolbar = false;
     p.autoformat = true;
     p.newPaper = 1;
+    p.welcomed = true;
     p.shortcut = 1;
     p.journal = 5'000'000'000;
     require(p.autoBackup && p.backupFolder.empty() && !p.lastBackup, "backups are on by default");
@@ -65,7 +66,7 @@ int main() {
     p.save(ini);
     const auto back = Preferences::load(ini);
     require(back.theme == lightTheme && back.motion == 2 && back.zoom == 140, "round trip: shared values");
-    require(!back.toolbar && !back.hideToolbar && back.autoformat && back.newPaper == 1 && back.shortcut == 1 && back.journal == 5'000'000'000,
+    require(!back.toolbar && !back.hideToolbar && back.autoformat && back.newPaper == 1 && back.welcomed && back.shortcut == 1 && back.journal == 5'000'000'000,
             "round trip: chrome=new values");
 
     require(!back.autoBackup && back.backupFolder == p.backupFolder && back.lastBackup == p.lastBackup, "round trip: backups, in any script");

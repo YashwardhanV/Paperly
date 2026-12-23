@@ -92,7 +92,7 @@ def system_light():
 def journey(h, style, results):
     if style == "new":
         h.library.mkdir(parents=True, exist_ok=True)
-        (h.library / "writing.ini").write_text("[Editor]\nchrome=new\n", encoding="utf-16")
+        (h.library / "writing.ini").write_text("[Editor]\nchrome=new\nwelcomed=1\n", encoding="utf-16")
     app = h.launch()
     frame = h.frame(app)
     state(frame, "New note")

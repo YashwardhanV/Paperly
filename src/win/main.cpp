@@ -17,6 +17,7 @@
 #include "reader.h"
 #include "toast.h"
 #include "banner.h"
+#include "welcome.h"
 #include "ui.h"
 #include "uia.h"
 #include "bubble.h"
@@ -77,6 +78,7 @@ constexpr int titleBand = 44, captionWidth = 46;
 // chrome=new U3: the format toolbar is made after the first paint, and code chips follow the
 // visible code blocks. Saving stays quiet for 400 ms; the toolbar hides after 2 s of typing.
 constexpr UINT codeMessage = WM_APP + 31;
+constexpr UINT welcomeMessage = WM_APP + 33;
 // The toolbar is made on a timer started once the editor takes input: WM_TIMER comes after any
 // pending WM_PAINT, so the first frame never waits for it, and it still fires where no paint arrives.
 constexpr UINT_PTR quietTimer = 2, chromeTimer = 3, backupTimer = 4;
@@ -185,6 +187,7 @@ public:
         hideTyping_ = saved.hideToolbar;
         autoformat_ = saved.autoformat;
         newPaper_ = saved.newPaper;
+        welcomed_ = saved.welcomed;
         journal_ = saved.journal;
         autoBackup_ = saved.autoBackup;
         backupFolder_ = saved.backupFolder;
@@ -424,7 +427,7 @@ private:
                     self.typingPaint_ = true;
                     self.trace_.mark("TypedInput");
                 }
-                if (self.switching() && (wParam >= 32 || wParam == VK_RETURN || wParam == VK_BACK)) {
+                if ((self.switching() || self.storingLook_) && (wParam >= 32 || wParam == VK_RETURN || wParam == VK_BACK)) {
                     if (wParam == VK_BACK) {
                         auto& queued = self.navigationInput_;
                         if (!queued.empty()) {
@@ -728,6 +731,7 @@ private:
         p.hideToolbar = hideTyping_;
         p.autoformat = autoformat_;
         p.newPaper = newPaper_;
+        p.welcomed = welcomed_;
         p.journal = journal_;
         p.autoBackup = autoBackup_;
         p.backupFolder = backupFolder_;
@@ -1253,8 +1257,10 @@ private:
                 trace_.mark("LibraryPageApplied");
                 library_.update();
                 palette_.notebooks(panels_.page.books);
+                if (!welcomed_ && !quick_) PostMessageW(window_, welcomeMessage, 0, 0);
             }
             return 0;
+        case welcomeMessage: welcome(); return 0;
         case WM_DPICHANGED:
             if (palette_.isOpen()) palette_.close();
             closePopups();
@@ -4341,6 +4347,11 @@ private:
         working_ = true;
     }
 
+    // Typing that came while the page could not take it.
+    void replayTyping() {
+        for (const auto c : std::exchange(navigationInput_, {})) SendMessageW(editor_, WM_CHAR, c == L'\n' ? VK_RETURN : c, 1);
+    }
+
     bool switching() const {
         return !editable_ && destination_ && (loading_ || session_.pending() == Action::openNote);
     }
@@ -4510,6 +4521,7 @@ private:
             errorActions(true);
             if (conflict_ && !modern()) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
             if (result.operation != Operation::load) enableEditing(true);
+            if (std::exchange(storingLook_, false)) replayTyping();
             if (result.operation == Operation::initialize && session_.pending() != Action::none) flush();
             return;
         }
@@ -4573,6 +4585,8 @@ private:
         case Operation::defaults:
             defaults_ = result.defaults;
             ready(quick_);
+            storingLook_ = false;
+            replayTyping();
             if (note_.notebook == 1) inboxDefaults_ = defaults_;
             if (!quick_) panels_.refresh();
             status(note_.notebook == 1 ? L"Inbox writing defaults saved." : L"Notebook writing defaults saved.");
@@ -4596,10 +4610,7 @@ private:
             locateQuestion();
             if (std::exchange(caretEnd_, 0) == note_.id && note_.id) caretToEnd();
             motion_.present(note_.id);
-            if (!navigationInput_.empty()) {
-                auto input = std::exchange(navigationInput_, {});
-                for (auto c : input) SendMessageW(editor_, WM_CHAR, c == L'\n' ? VK_RETURN : c, 1);
-            }
+            replayTyping();
             if (!quick_) {
                 panels_.active = note_.id;
                 if (!panels_.selectActive()) panels_.refresh(!panels_.query.after.id);
@@ -4923,6 +4934,7 @@ private:
         case Action::defaults:
             work.note.notebook = note_.notebook;
             work.operation = Operation::defaults;
+            storingLook_ = true;
             work.note.appearance = surface_.appearance;
             break;
         case Action::history:
@@ -5197,13 +5209,44 @@ private:
         return preset < 0 ? L"Aa Paper" : names[preset];
     }
 
-    void choosePaper(int preset) {
-        if (!editable_ || composing_ || preset < 0 || preset > 3) return;
-        auto value = surface_.appearance;
+    static void applyPaper(Appearance& value, int preset) {
         value.family.clear();
         value.face = preset == 1 || preset == 3 ? Face::reading : Face::handwriting;
         value.ruled = preset != 1;
         value.cursive = preset == 0;
+    }
+
+    // First run (U7): once, over an empty library and an empty page, and never in Quick Note.
+    void welcome() {
+        if (welcomed_ || quick_ || !panels_.valid()) return;
+        const auto& page = panels_.page;
+        const bool used = page.total > 0 || page.trashed > 0 || page.books.size() > 1;
+        if (!used && (working_ || loading_ || !editable_ || note_.id || session_.dirty() || GetWindowTextLengthW(editor_) > 0 ||
+                      Sheet::current() || palette_.isOpen() || settingsOpen_)) return;
+        welcomed_ = true;
+        WritePrivateProfileStringW(L"Editor", L"welcomed", L"1", preferences_.c_str());
+        if (used) return;
+        WelcomeSpec spec;
+        spec.quickKeys = hotkey_ == hotkeyDefault ? L"Ctrl+Alt+N" : hotkey_ == hotkeyAlternate ? L"Ctrl+Alt+Shift+N" : L"";
+        spec.paper = paperPreset();
+        const auto paper = welcomeSheet(sheetEnv(), spec);
+        if (!IsWindow(window_)) return;
+        trace_.mark(paper ? "WelcomeStarted" : "WelcomeSkipped");
+        if (!paper || *paper < 0 || *paper == spec.paper || quick_ || note_.id) return;
+        // The Inbox's paper: this page, and every new note and notebook, start with it.
+        applyPaper(inboxDefaults_, *paper);
+        defaults_ = inboxDefaults_;
+        if (*paper == 3) themeChoice_ = darkTheme;
+        else if (spec.paper == 3) themeChoice_ = systemTheme;
+        savePreferences();
+        palette();
+        request(Action::defaults);
+    }
+
+    void choosePaper(int preset) {
+        if (!editable_ || composing_ || preset < 0 || preset > 3) return;
+        auto value = surface_.appearance;
+        applyPaper(value, preset);
         // Night turns the theme dark; leaving Night returns it to the system theme.
         const UINT theme = preset == 3 ? darkTheme : paperPreset() == 3 ? systemTheme : themeChoice_;
         if (appearance_ == value && theme == themeChoice_) return;
@@ -6105,6 +6148,7 @@ private:
     Clock::time_point lastBook_{};
     bool focusLayout_{};
     std::wstring navigationInput_;
+    bool storingLook_{};  // A paper default is being written; typing waits in navigationInput_.
     Panels panels_;
     HWND studyButton_{};
     HMENU libraryMenu_{}, organizeMenu_{}, studyMenu_{};
@@ -6228,6 +6272,7 @@ private:
     std::size_t waitingSize_{};
     std::function<void()> checkpointEdit_;
     TextRange checkpointRange_{};
+    bool welcomed_{};
     int newPaper_{-1}, shortcut_{};
     // U6 Today: its notebook (0: one named Journal), whether that notebook is being created, and
     // the note to open with the caret at the end.

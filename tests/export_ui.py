@@ -236,7 +236,7 @@ def sheet_save(view, dest):
 
 def sheet_journey(h):
     h.library.mkdir(parents=True, exist_ok=True)
-    (h.library / "writing.ini").write_text("[Editor]\nchrome=new\n", encoding="utf-16")
+    (h.library / "writing.ini").write_text("[Editor]\nchrome=new\nwelcomed=1\n", encoding="utf-16")
     out = h.evidence
     app = h.launch()
     f = h.frame(app)

@@ -28,6 +28,7 @@ constexpr int settingsMotionBase = 550;   // Follow Windows, Full, Reduced, Off
 constexpr int settingsBackup = 560, settingsOpenFolder = 561, settingsRestore = 562, settingsLocation = 563;
 constexpr int settingsAutoBackup = 564, settingsBackupFolder = 565, settingsChangeFolder = 566, settingsOpenBackups = 567,
               settingsUsualFolder = 568, settingsBackupStatus = 569;
+constexpr int settingsKeyboard = 535;     // Opens the keyboard sheet
 constexpr int settingsSectionBase = 570;  // The section list on the left
 constexpr int settingsContentId = 590;
 

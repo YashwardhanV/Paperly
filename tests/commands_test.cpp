@@ -28,6 +28,31 @@ std::string narrow(const std::wstring& text) {
     return out;
 }
 
+void shortcuts() {
+    const auto all = matchShortcuts(L"", false, L"Ctrl+Alt+N");
+    require(all.front().keys == L"Ctrl+Alt+N", "Quick Note from any program comes first");
+    require(matchShortcuts(L"", false, L"").size() == all.size() - 1, "a shortcut that is off is not listed");
+    // Every key the window answers to is there, once per command.
+    std::size_t keyed = 0;
+    for (const auto& command : commandTable()) {
+        if (!command.keys[0]) continue;
+        ++keyed;
+        const auto first = shortcutText(command.keys[0]);
+        require(std::ranges::any_of(all, [&](const KeyHelp& s) { return s.title == commandTitle(command) && s.keys.starts_with(first); }),
+                "every command with a key is listed");
+    }
+    require(all.size() == keyed + 11, "and the keys of one place");
+    for (std::size_t i = 1; i < all.size(); ++i)
+        require(all[i].group == all[i - 1].group ||
+                std::none_of(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(i), [&](const KeyHelp& s) { return s.group == all[i].group; }),
+                "a group is in one piece");
+    require(matchShortcuts(L"ctrl+/", false, L"").size() == 1 && matchShortcuts(L"HOTKEY trash", false, L"").empty(), "every word must match");
+    require(matchShortcuts(L"reorder up", false, L"").front().keys == L"Ctrl+Shift+Up", "keywords match");
+    require(matchShortcuts(L"cut", false, L"").front().keys == L"Ctrl+X or Shift+Del", "every key of a command");
+    require(std::ranges::none_of(matchShortcuts(L"", true, L""), [](const KeyHelp& s) { return s.keys == L"Ctrl+D" || s.keys == L"F2"; }),
+            "Quick Note leaves out library keys");
+}
+
 void trail() {
     using Ids = std::vector<NoteId>;
     Trail t;
@@ -320,9 +345,10 @@ void checkPalette() {
             "Quick Note hides library commands");
     // Modern keys: classic plus Ctrl+K, Ctrl+Shift+P, Ctrl+. (U3), Ctrl+, for Settings (U4) and
     // Ctrl+Alt+Shift+V to paste plain text, Ctrl+Shift+Enter to tick a task, Ctrl+Alt+P to pin and Ctrl+D
-    // for Today, Alt+Left, Alt+Right and Ctrl+Tab (U6), with no chord used twice.
+    // for Today, Alt+Left, Alt+Right and Ctrl+Tab (U6), Ctrl+/ for this list (U7), with no chord used twice.
     const auto modern = acceleratorKeys(true);
-    require(modern.size() == acceleratorKeys().size() + 11, "modern adds eleven keys");
+    require(modern.size() == acceleratorKeys().size() + 12, "modern adds twelve keys");
+    shortcuts();
     require(shortcutText(lookupCommand(backCommand)->keys[0]) == L"Alt+Left" && shortcutText(lookupCommand(forwardCommand)->keys[0]) ==
             L"Alt+Right" && shortcutText(lookupCommand(switchCommand)->keys[0]) == L"Ctrl+Tab", "session note shortcuts");
     trail();

@@ -45,6 +45,7 @@ constexpr UINT linkCommand = 322, unlinkCommand = 323, openLinkCommand = 324;
 constexpr UINT pinCommand = 325, todayCommand = 326, sortCommand = 327;
 constexpr UINT backCommand = 328, forwardCommand = 329, switchCommand = 330;  // U6: the notes of this session.
 constexpr UINT backupSettingsCommand = 331;  // U6: Settings, at the daily backup.
+constexpr UINT keyboardCommand = 332;        // U7: every shortcut, on one sheet.
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {
@@ -130,4 +131,13 @@ HACCEL createAccelerators(bool modern = false);
 // empty query lists every command in table order. Contextual commands and those
 // unavailable in state are never listed.
 std::vector<const CommandInfo*> matchCommands(std::wstring_view query, const CommandState& state);
+
+// The keyboard sheet's rows (U7), group by group: every command that has a key, and the few keys
+// that belong to one place, such as F2 in the note list. Every word of the query must appear in
+// the title, the keywords, the group or the keys. quick leaves out what needs the library.
+struct KeyHelp {
+    const wchar_t* group;
+    std::wstring title, keys;
+};
+std::vector<KeyHelp> matchShortcuts(std::wstring_view query, bool quick, std::wstring_view quickKeys);
 }

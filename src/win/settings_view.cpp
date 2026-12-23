@@ -14,8 +14,8 @@ namespace {
 constexpr wchar_t frameClass[] = L"Paperly.Settings";
 constexpr wchar_t pageClass[] = L"Paperly.SettingsPage";
 constexpr int navWidth = 200, column = 660, pagePad = 40;
-constexpr const wchar_t* sections[]{L"Appearance", L"Writing", L"Quick Note", L"Motion", L"Library & backups", L"About"};
-constexpr int sectionCount = 6;
+constexpr const wchar_t* sections[]{L"Appearance", L"Writing", L"Quick Note", L"Motion", L"Library & backups", L"Keyboard", L"About"};
+constexpr int sectionCount = 7;
 
 void registerClass(const wchar_t* name, WNDPROC proc) {
     WNDCLASSEXW kind{};
@@ -95,7 +95,7 @@ ChromeButton& SettingsView::button(int id, ButtonLook look, const wchar_t* name,
 }
 
 void SettingsView::build() {
-    constexpr Icon sectionIcons[]{Icon::sun, Icon::note, Icon::plus, Icon::history, Icon::notebook, Icon::info};
+    constexpr Icon sectionIcons[]{Icon::sun, Icon::note, Icon::plus, Icon::history, Icon::notebook, Icon::keyboard, Icon::info};
     for (int i = 0; i < sectionCount; ++i)
         button(settingsSectionBase + i, ButtonLook::quiet, sections[i], sections[i], sectionIcons[i]);
     buttons_.front()->on(true);
@@ -193,10 +193,14 @@ void SettingsView::build() {
     SetWindowLongPtrW(backupStatus_, GWLP_ID, settingsBackupStatus);
     text(L"The usual folder is on the same drive as your notes. A OneDrive folder also keeps them off this PC.", Kind::note, 4);
     // About.
-    text(L"About", Kind::heading, 5);
-    text(L"Paperly", Kind::label, 5);
+    text(L"Keyboard", Kind::heading, 5);
+    text(L"Keyboard shortcuts", Kind::label, 5);
+    text(L"Every shortcut on one page that you can search. Ctrl+/ opens it from anywhere in Paperly.", Kind::note, 5);
+    control(button(settingsKeyboard, ButtonLook::secondary, L"Show keyboard shortcuts", L"Show shortcuts\u2026").handle(), 5);
+    text(L"About", Kind::heading, 6);
+    text(L"Paperly", Kind::label, 6);
     text(L"Notes stay on this PC in one library file. There is no account and nothing syncs. Ctrl+K finds notes and "
-         L"commands; Ctrl+, opens Settings.", Kind::note, 5);
+         L"commands; Ctrl+, opens Settings.", Kind::note, 6);
 }
 
 void SettingsView::restyle() {
@@ -374,7 +378,7 @@ void SettingsView::arrange() {
         dividers_.push_back(y);
         y += d(1);
     }
-    {
+    const auto choiceRow = [&] {
         auto& title = next();
         auto& description = next();
         auto& choice = next();
@@ -386,7 +390,8 @@ void SettingsView::arrange() {
         const int rowHeight = std::max(d(56), d(36) + h);
         put(choice.window, width - choiceWidth, y + (rowHeight - d(34)) / 2, choiceWidth, d(34));
         y += rowHeight;
-    }
+    };
+    choiceRow();
     // Quick Note.
     heading(2);
     segmentRow(3, std::min<int>(width - d(140), d(400)), true);
@@ -443,8 +448,11 @@ void SettingsView::arrange() {
         note();
         note();
     }
-    // About.
+    // Keyboard.
     heading(5);
+    choiceRow();
+    // About.
+    heading(6);
     {
         auto& label = next();
         put(label.window, 0, y, width, d(20));
@@ -529,7 +537,7 @@ void SettingsView::refresh() {
         if (shown_) arrange();  // It can take another line.
     }
     for (auto& item : items_) {
-        if (item.section != 5 || item.kind != Kind::label) continue;
+        if (item.section != sectionCount - 1 || item.kind != Kind::label) continue;
         SetWindowTextW(item.window, (L"Paperly " + state_.version).c_str());
     }
 }
@@ -572,6 +580,7 @@ void SettingsView::command(int id) {
         if (id == settingsUsualFolder && focused) SetFocus(GetDlgItem(page_, settingsChangeFolder));
         return;
     }
+    case settingsKeyboard: host_.command(keyboardCommand); break;
     case settingsJournal:
         if (host_.chooseJournal) host_.chooseJournal(GetDlgItem(page_, settingsJournal));
         refresh();

@@ -17,6 +17,7 @@
 #include "reader.h"
 #include "toast.h"
 #include "banner.h"
+#include "keyboard_sheet.h"
 #include "welcome.h"
 #include "ui.h"
 #include "uia.h"
@@ -1535,6 +1536,10 @@ private:
             else openSettings();
             return true;
         }
+        if (id == keyboardCommand) {
+            if (!Sheet::current()) keyboardSheet(sheetEnv(), quick_, quickKeys());
+            return true;
+        }
         if (id == reviewCommand) {
             if (reviewOpen_) closeReview();
             else openReview(true);
@@ -1790,6 +1795,7 @@ private:
         const auto popup = CreatePopupMenu();
         if (!quick_) {
             AppendMenuW(popup, MF_STRING, settingsCommand, L"&Settings...\tCtrl+,");
+            AppendMenuW(popup, MF_STRING, keyboardCommand, L"&Keyboard shortcuts...\tCtrl+/");
             AppendMenuW(popup, MF_STRING, noteInfoCommand, L"Note &info...");
             AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         }
@@ -2612,7 +2618,7 @@ private:
             return true;
         case saveCommand: case retryCommand: case copyFileCommand: case exitCommand: case zoomIn: case zoomOut: case zoomReset:
         case systemTheme: case lightTheme: case darkTheme: case paletteCommand: case commandPalette: case searchLibrary:
-        case leaveCommand: case toggleSidebar: case hotkeyDefault: case hotkeyAlternate: case hotkeyOff:
+        case leaveCommand: case toggleSidebar: case keyboardCommand: case hotkeyDefault: case hotkeyAlternate: case hotkeyOff:
             return false;
         default:
             if (id >= motionBase && id <= motionBase + 3) return false;
@@ -5216,6 +5222,11 @@ private:
         value.cursive = preset == 0;
     }
 
+    // What opens Quick Note from any program, or empty.
+    std::wstring quickKeys() const {
+        return hotkey_ == hotkeyDefault ? L"Ctrl+Alt+N" : hotkey_ == hotkeyAlternate ? L"Ctrl+Alt+Shift+N" : L"";
+    }
+
     // First run (U7): once, over an empty library and an empty page, and never in Quick Note.
     void welcome() {
         if (welcomed_ || quick_ || !panels_.valid()) return;
@@ -5227,7 +5238,7 @@ private:
         WritePrivateProfileStringW(L"Editor", L"welcomed", L"1", preferences_.c_str());
         if (used) return;
         WelcomeSpec spec;
-        spec.quickKeys = hotkey_ == hotkeyDefault ? L"Ctrl+Alt+N" : hotkey_ == hotkeyAlternate ? L"Ctrl+Alt+Shift+N" : L"";
+        spec.quickKeys = quickKeys();
         spec.paper = paperPreset();
         const auto paper = welcomeSheet(sheetEnv(), spec);
         if (!IsWindow(window_)) return;

@@ -179,6 +179,8 @@ constexpr CommandInfo table[] = {
     // chrome=new U4.
     {settingsCommand, Menu::none, L"&Settings", L"Open Settings", L"preferences options appearance backup shortcut motion",
      {ctrl(VK_OEM_COMMA)}, modern | normalOnly, nullptr},
+    {keyboardCommand, Menu::none, L"&Keyboard shortcuts", L"Keyboard shortcuts", L"keys help hotkeys cheat sheet list", {ctrl(VK_OEM_2)}, modern,
+     nullptr},
     {noteInfoCommand, Menu::none, L"Note &info", L"Note info", L"source url reference created words versions details",
      {}, modern, nullptr},
     {reviewCommand, Menu::none, L"Review", L"Review due questions", L"spaced study quiz cards remember", {}, modern, nullptr},
@@ -467,6 +469,77 @@ std::vector<const CommandInfo*> matchCommands(std::wstring_view query, const Com
     std::vector<const CommandInfo*> result;
     result.reserve(ranked.size());
     for (const auto& [rank, command] : ranked) result.push_back(command);
+    return result;
+}
+
+namespace {
+constexpr const wchar_t* groupFind = L"Find and go";
+constexpr const wchar_t* groupNotes = L"Notes";
+constexpr const wchar_t* groupWriting = L"Writing";
+constexpr const wchar_t* groupView = L"View";
+constexpr const wchar_t* groupList = L"In the note list";
+
+const wchar_t* shortcutGroup(const CommandInfo& command) {
+    switch (command.id) {
+    case quickCommand: case newPage: case saveCommand: case doneCommand: case exportCommand: case pinCommand: case todayCommand:
+        return groupNotes;
+    case zoomIn: case zoomOut: case zoomReset: case focusCommand: case leaveCommand: case settingsCommand: case keyboardCommand:
+        return groupView;
+    case paletteCommand: case commandPalette: case inboxCommand: case searchLibrary: case findCommand: case nextCommand:
+    case previousCommand: case backCommand: case forwardCommand: case switchCommand:
+        return groupFind;
+    default: return groupWriting;
+    }
+}
+
+// Keys that a page or a list handles itself, so they are not accelerators.
+struct PlaceKey {
+    const wchar_t *group, *title, *keys, *keywords;
+    bool library;  // Not in Quick Note.
+};
+constexpr PlaceKey placeKeys[]{
+    {groupWriting, L"Insert menu, on an empty line", L"/", L"slash heading list code quote date", false},
+    {groupWriting, L"Link to a note", L"[[", L"wiki backlink", true},
+    {groupWriting, L"Indent code", L"Tab", L"code block", false},
+    {groupWriting, L"Outdent code", L"Shift+Tab", L"unindent code block", false},
+    {groupList, L"Open the note", L"Enter", L"", true},
+    {groupList, L"Rename a note or notebook", L"F2", L"title", true},
+    {groupList, L"Move a note to Trash", L"Del", L"delete remove", true},
+    {groupList, L"Move a note or notebook up", L"Ctrl+Shift+Up", L"order reorder", true},
+    {groupList, L"Move a note or notebook down", L"Ctrl+Shift+Down", L"order reorder", true},
+    {groupList, L"Every action for the row", L"Shift+F10", L"menu context right click", true},
+};
+}
+
+std::vector<KeyHelp> matchShortcuts(std::wstring_view query, bool quick, std::wstring_view quickKeys) {
+    const auto needle = folded(query);
+    std::vector<KeyHelp> result;
+    const auto add = [&](const wchar_t* group, std::wstring title, std::wstring keys, std::wstring_view keywords) {
+        const auto all = folded(title + L" " + keys + L" " + group + L" " + std::wstring(keywords));
+        for (std::size_t i = needle.find_first_not_of(L" \t"); i != std::wstring::npos;) {
+            const auto end = std::min(needle.find_first_of(L" \t", i), needle.size());
+            if (all.find(needle.substr(i, end - i)) == std::wstring::npos) return;
+            i = needle.find_first_not_of(L" \t", end);
+        }
+        result.push_back({group, std::move(title), std::move(keys)});
+    };
+    for (const auto* group : {groupNotes, groupFind, groupWriting, groupView, groupList}) {
+        if (group == groupNotes && !quickKeys.empty())
+            add(group, L"Quick Note from any program", std::wstring(quickKeys), L"global hotkey capture");
+        for (const auto& command : table) {
+            if (!command.keys[0] || shortcutGroup(command) != group || (quick && (command.flags & normalOnly))) continue;
+            std::wstring keys;
+            for (const auto key : command.keys) {
+                if (!key) continue;
+                // One key on the keyboard types both + and =, and the numeric pad repeats it: the first says enough.
+                if (!keys.empty() && (command.id == zoomIn || command.id == zoomOut)) break;
+                keys += (keys.empty() ? L"" : L" or ") + shortcutText(key);
+            }
+            add(group, commandTitle(command), std::move(keys), command.keywords ? command.keywords : L"");
+        }
+        for (const auto& key : placeKeys)
+            if (key.group == group && !(quick && key.library)) add(group, key.title, key.keys, key.keywords);
+    }
     return result;
 }
 }

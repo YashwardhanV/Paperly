@@ -4,6 +4,7 @@
 // so saving, moving and trashing keep their existing paths. Rows are native
 // owner-data ListView items with custom draw; their item text is what Narrator reads.
 
+#include "empty_state.h"
 #include "panels.h"
 #include "ui.h"
 
@@ -59,7 +60,8 @@ public:
     // The next update scrolls to the selected row: pinning moves it to the other end of the list.
     void followRow() { follow_ = true; }
     HWND handle() const { return window_; }
-    HWND list() const { return notes_; }
+    // Where the keyboard goes in the note list: its rows, or the button of an empty place.
+    HWND list() const { return empty_.button() ? empty_.button() : notes_; }
     HWND sidebar() const { return sidebar_; }
     // The note list header's ⋯ button, to anchor its menu.
     HWND menuButton() const { return more_.handle(); }
@@ -136,6 +138,9 @@ private:
     ChromeFonts* fonts_{};
     Host host_;
     void showSort();
+    void showEmpty();
+    void runEmpty();
+    EmptyState empty_;
     ChromeButton newNote_, more_, sort_, settings_;
     UINT aside_{};
     Canvas canvas_, sideCanvas_, rowCanvas_;

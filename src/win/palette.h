@@ -50,7 +50,7 @@ public:
     void restyle();
 
 private:
-    enum class Kind : unsigned char { header, note, command, notebook, more, empty };
+    enum class Kind : unsigned char { header, note, command, notebook, more, empty, widen };
     struct Row {
         Kind kind{};
         std::size_t index{};
@@ -74,6 +74,7 @@ private:
     void activate();
     void chooseMode(Mode mode);
     void chooseBook();
+    void filterBook(NoteId book);
     LRESULT customDraw(NMLVCUSTOMDRAW& draw);
     void drawRow(Canvas& canvas, const Row& row, const RECT& area, bool selected);
     std::wstring describe(const Row& row) const;

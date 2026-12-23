@@ -343,7 +343,11 @@ void Palette::chooseBook() {
     DestroyMenu(menu);
     SetFocus(query_);
     if (!chosen) return;
-    book_ = chosen == 1 ? 0 : books_[chosen - 2].id;
+    filterBook(chosen == 1 ? 0 : books_[chosen - 2].id);
+}
+
+void Palette::filterBook(NoteId book) {
+    book_ = book;
     const auto name = book_ ? bookName(book_) : std::wstring(L"All notebooks");
     bookChip_.label(name + L" \u25BE");
     SetWindowTextW(bookChip_.handle(), (L"Notebook filter: " + name).c_str());
@@ -506,6 +510,9 @@ void Palette::rebuild(bool keepSelection) {
         if (more_) results_.push_back({Kind::more, 0, nullptr, L"Show more notes"});
         if (!noteQuery_.empty() && hits_.empty() && !waiting_)
             results_.push_back({Kind::empty, 0, nullptr, L"No notes match \u201C" + noteQuery_ + L"\u201D"});
+        // One way on (U7): everywhere, then as exact characters, which finds word parts and symbols.
+        if (!noteQuery_.empty() && hits_.empty() && !waiting_ && (book_ || mode_ != Mode::exact))
+            results_.push_back({Kind::widen, 0, nullptr, book_ ? std::wstring(L"Search all notebooks") : std::wstring(L"Search for these exact characters")});
         if (!noteQuery_.empty() && !book_) {
             auto commands = matchCommands(noteQuery_, state);
             if (commands.size() > 6) commands.resize(6);
@@ -522,7 +529,7 @@ void Palette::rebuild(bool keepSelection) {
             for (const auto i : matched) results_.push_back({Kind::notebook, i});
         }
     }
-    for (auto& row : results_) if (row.kind != Kind::header && row.kind != Kind::empty && row.kind != Kind::more) row.text.clear();
+    for (auto& row : results_) if (row.kind != Kind::header && row.kind != Kind::empty && row.kind != Kind::more && row.kind != Kind::widen) row.text.clear();
     ListView_SetItemCountEx(list_, static_cast<int>(results_.size()), LVSICF_NOSCROLL);
     InvalidateRect(list_, nullptr, FALSE);
     int target = -1;
@@ -532,7 +539,10 @@ void Palette::rebuild(bool keepSelection) {
             if (row.kind == previous.kind && row.index == previous.index && row.command == previous.command) { target = i; break; }
         }
     }
-    if (target < 0) for (int i = 0; i < static_cast<int>(results_.size()); ++i) if (selectable(i)) { target = i; break; }
+    // A command or notebook that matches comes before the offer to search wider.
+    for (const bool widen : {false, true})
+        if (target < 0) for (int i = 0; i < static_cast<int>(results_.size()); ++i)
+            if (selectable(i) && (results_[i].kind == Kind::widen) == widen) { target = i; break; }
     if (target >= 0 && previous.kind == Kind::more && keepSelection && target < static_cast<int>(results_.size())) {
         // After loading more, select the first new note.
         for (int i = 0; i < static_cast<int>(results_.size()); ++i)
@@ -617,6 +627,16 @@ void Palette::activate() {
     }
     case Kind::more:
         if (!waiting_) requestNotes(true);
+        return;
+    case Kind::widen:
+        if (book_) {
+            // The notebook may be named in the text, as in "#java loops": keep only the words.
+            const auto words = noteQuery_;
+            SetWindowTextW(query_, words.c_str());
+            SendMessageW(query_, EM_SETSEL, words.size(), words.size());
+            filterBook(0);
+        }
+        else chooseMode(Mode::exact);
         return;
     default: return;
     }
@@ -713,8 +733,9 @@ void Palette::drawRow(Canvas& c, const Row& row, const RECT& area, bool selected
     case Kind::empty:
         c.text(row.text, {d(20), 0, w - d(20), h}, f.body, t[Token::inkSecondary], DT_SINGLELINE | DT_VCENTER);
         break;
+    case Kind::widen:
     case Kind::more:
-        c.icon(Icon::chevronDown, d(20), (h - d(16)) / 2, d(16), t[Token::accent]);
+        c.icon(row.kind == Kind::widen ? Icon::search : Icon::chevronDown, d(20), (h - d(16)) / 2, d(16), t[Token::accent]);
         c.text(row.text, {d(46), 0, w - d(20), h}, f.strong, t.contrast() && selected ? ink : t[Token::accent],
                DT_SINGLELINE | DT_VCENTER);
         break;

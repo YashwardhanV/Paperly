@@ -178,7 +178,8 @@ def journey(h, results):
     press(notes, VK_RETURN)
     until(lambda: logical(text(editor)).startswith("Collections Framework"), "restore opens the note")
     command(frame, INBOX)
-    until(lambda: focus(app) == notes and count(notes) == 0, "Trash empty after restore")
+    # Since U7 an empty place has a button, and the keyboard goes to it.
+    until(lambda: count(notes) == 0 and text(focus(app)) == "Open Inbox", "Trash empty after restore")
     press(notes, VK_LEFT)
     choose_place(app, sidebar, "Biology")
     press(sidebar, VK_RIGHT)

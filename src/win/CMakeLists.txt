@@ -1,5 +1,5 @@
 add_executable(Paperly WIN32 main.cpp canvas.cpp commands.cpp export.cpp motion.cpp panels.cpp surface.cpp
-  activation.cpp text.cpp theme.cpp uia.cpp worker.cpp ui.cpp reader.cpp palette.cpp findbar.cpp toast.cpp banner.cpp
+  activation.cpp text.cpp theme.cpp uia.cpp worker.cpp ui.cpp reader.cpp palette.cpp findbar.cpp toast.cpp banner.cpp empty_state.cpp
   library_view.cpp toolstrip.cpp formatbar.cpp bubble.cpp slash.cpp sheet.cpp popovers.cpp export_sheet.cpp preferences.cpp settings_view.cpp study_view.cpp slips.cpp review_view.cpp sort_view.cpp versions_view.cpp backup_runner.cpp links_view.cpp Paperly.rc)
 target_compile_definitions(Paperly PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
 target_link_libraries(Paperly PRIVATE paperly_export paperly_store advapi32 comctl32 comdlg32 dwmapi ole32 oleacc uuid shell32 shlwapi user32 gdi32 imm32 uxtheme version)

@@ -33,7 +33,7 @@ void setRowHeight(HWND list, HIMAGELIST& images, int height) {
 }
 
 HWND makeList(HWND parent, int id, const wchar_t* name) {
-    const auto list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | LVS_REPORT |
+    const auto list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | LVS_REPORT |
                                       LVS_OWNERDATA | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
                                       0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)),
                                       GetModuleHandleW(nullptr), nullptr);
@@ -87,6 +87,7 @@ void LibraryView::create(HWND parent, Panels& model, const Theme& theme, ChromeF
     more_.create(window_, rowBookMenu, ButtonLook::icon, L"Notebook actions", Icon::more);
     ShowWindow(more_.handle(), SW_SHOWNA);
     sort_.create(window_, sortCommand, ButtonLook::quiet, L"Sort Inbox", {}, L"Sort");
+    empty_.create(window_, theme, fonts);
     settings_.create(window_, settingsCommand, ButtonLook::quiet, L"Settings", Icon::settings, L"Settings", L"Ctrl+,");
     ShowWindow(settings_.handle(), SW_SHOWNA);
     SetWindowSubclass(sidebar_, listProc, 1, reinterpret_cast<DWORD_PTR>(this));
@@ -115,6 +116,8 @@ void LibraryView::restyle() {
     setRowHeight(sidebar_, sideRows_, d(sideRow));
     setRowHeight(notes_, noteRows_, d(noteRow));
     layout();
+    empty_.restyle();
+    showEmpty();
     InvalidateRect(window_, nullptr, TRUE);
     InvalidateRect(sidebar_, nullptr, TRUE);
     InvalidateRect(notes_, nullptr, TRUE);
@@ -174,6 +177,7 @@ void LibraryView::layout() {
     const int sort = sort_.preferredWidth(*fonts_);
     MoveWindow(sort_.handle(), sideWidth_ + listWidth_ - d(46) - sort, d(17), sort, d(30), TRUE);
     MoveWindow(notes_, sideWidth_, d(headerHeight), listWidth_ - 1, std::max(0, h - d(headerHeight)), TRUE);
+    empty_.place(sideWidth_, d(headerHeight), listWidth_ - 1, std::max(0, h - d(headerHeight)));
     RECT list{};
     GetClientRect(notes_, &list);
     ListView_SetColumnWidth(notes_, 0, std::max<int>(d(100), list.right));
@@ -184,6 +188,54 @@ void LibraryView::layout() {
 void LibraryView::showSort() {
     const bool shown = !aside_ && model_->place() == 1 && count(1) > 0;
     if (shown != shownStyle(sort_.handle())) ShowWindow(sort_.handle(), shown ? SW_SHOWNA : SW_HIDE);
+}
+
+// An empty place says what goes there and has one button (U7).
+void LibraryView::showEmpty() {
+    if (!aside_ && !model_->valid()) return;  // The rows are on their way; keep what is shown.
+    const bool focused = listHasFocus();
+    if (aside_ || !model_->page.hits.empty()) {
+        const bool button = focused && GetFocus() != notes_;
+        empty_.hide();
+        if (button) SetFocus(aside_ ? sidebar_ : notes_);
+        return;
+    }
+    EmptyState::Content content;
+    content.action = L"New note";
+    content.command = newPage;
+    const auto place = model_->place();
+    if (place == ribbonsPlace) {
+        content.icon = Icon::ribbon;
+        content.title = L"No ribbons yet";
+        content.text = L"Ctrl+Shift+B marks a line you want to find again.";
+        content.command = 0;
+    } else if (place < 0) {
+        content.icon = Icon::trash;
+        content.title = L"Trash is empty";
+        content.text = L"Notes you delete wait here until you empty it.";
+        content.action = L"Open Inbox";
+        content.command = inboxCommand;
+    } else if (place == 0) {
+        content.icon = Icon::note;
+        content.title = L"No notes yet";
+        content.text = L"Start one here. It saves as you type.";
+    } else if (place == 1) {
+        content.icon = Icon::inbox;
+        content.title = L"Inbox is empty";
+        content.text = L"Quick Note puts new notes here, from any app.";
+    } else {
+        content.cover = cover(place);
+        content.title = placeName(place) + L" is empty";
+        content.text = L"Start a note here, or drag notes in from another notebook. Ctrl+K finds any note.";
+    }
+    empty_.show(std::move(content));
+    if (focused) SetFocus(list());
+}
+
+void LibraryView::runEmpty() {
+    if (empty_.command() != inboxCommand) return host_.command(empty_.command());
+    chooseSide(0);
+    focusList();
 }
 
 void LibraryView::paint(HDC dc) {
@@ -299,6 +351,7 @@ void LibraryView::update() {
         if (selected >= 0 && memory == scroll_.end()) ListView_EnsureVisible(notes_, selected, FALSE);
     }
     updating_ = false;
+    showEmpty();
     InvalidateRect(notes_, nullptr, FALSE);
     RECT header{sideWidth_, 0, sideWidth_ + listWidth_, d(headerHeight)};
     InvalidateRect(window_, &header, FALSE);
@@ -362,12 +415,15 @@ bool LibraryView::hasFocus() const {
     const auto focus = GetFocus();
     return window_ && focus && (focus == window_ || IsChild(window_, focus));
 }
-bool LibraryView::listHasFocus() const { return notes_ && GetFocus() == notes_; }
+bool LibraryView::listHasFocus() const {
+    const auto focus = GetFocus();
+    return notes_ && focus && (focus == notes_ || IsChild(empty_.handle(), focus));
+}
 bool LibraryView::sidebarHasFocus() const { return sidebar_ && GetFocus() == sidebar_; }
 
 void LibraryView::focusList() {
     if (!IsWindowVisible(window_)) return;
-    SetFocus(notes_);
+    SetFocus(list());
     if (ListView_GetNextItem(notes_, -1, LVNI_FOCUSED) < 0 && ListView_GetItemCount(notes_) > 0) {
         const int i = std::max(0, model_->chosen());
         ListView_SetItemState(notes_, i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -385,6 +441,14 @@ bool LibraryView::keyboard(const MSG& message) {
         host_.command(command);
         return true;
     };
+    if (empty_.button() && message.hwnd == empty_.button()) {
+        switch (message.wParam) {
+        case VK_RETURN: runEmpty(); return true;
+        case VK_LEFT: focusSidebar(); return true;
+        case VK_UP: case VK_DOWN: case VK_RIGHT: return true;
+        default: return false;
+        }
+    }
     if (message.hwnd == notes_) {
         const bool trash = model_->query.notebook < 0;
         const bool any = model_->chosen() >= 0;
@@ -739,7 +803,8 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         return TRUE;
     }
     case WM_COMMAND:
-        if (lParam && LOWORD(wParam) == newPage) host_.command(newPage);
+        if (lParam && reinterpret_cast<HWND>(lParam) == empty_.handle()) runEmpty();
+        else if (lParam && (LOWORD(wParam) == newPage || LOWORD(wParam) == sortCommand)) host_.command(LOWORD(wParam));
         else if (lParam && LOWORD(wParam) == rowBookMenu) bookMenu();
         else if (lParam && LOWORD(wParam) == settingsCommand) host_.command(settingsCommand);
         return 0;
@@ -870,15 +935,6 @@ LRESULT LibraryView::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             const int i = ListView_GetNextItem(list, -1, LVNI_FOCUSED);
             if (i >= 0) ListView_RedrawItems(list, i, i);
             return 0;
-        }
-        case LVN_GETEMPTYMARKUP: {
-            if (side || !model_->valid()) return FALSE;
-            auto& markup = *reinterpret_cast<NMLVEMPTYMARKUP*>(lParam);
-            markup.dwFlags = EMF_CENTERED;
-            const wchar_t* text = model_->query.notebook < 0 ? L"Trash is empty" :
-                model_->query.ribbons ? L"No ribbons yet. Ctrl+Shift+B adds one to a page." : L"No notes here yet. Choose New note.";
-            wcsncpy_s(markup.szMarkup, text, _TRUNCATE);
-            return TRUE;
         }
         }
         break;
@@ -1095,6 +1151,7 @@ void LibraryView::aside(UINT command) {
     ShowWindow(more_.handle(), shown ? SW_HIDE : SW_SHOWNA);
     if (shown && listHasFocus()) SetFocus(sidebar_);
     layout();
+    showEmpty();
     rebuildSidebar();
     InvalidateRect(window_, nullptr, FALSE);
 }

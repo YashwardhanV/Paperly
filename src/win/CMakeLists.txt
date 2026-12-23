@@ -22,7 +22,7 @@ paperly_first_party(Paperly)
 add_dependencies(Paperly txt pdf epub)
 
 install(TARGETS Paperly RUNTIME DESTINATION .)
-install(FILES "${PROJECT_SOURCE_DIR}/packaging/Install-Paperly.ps1"
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/packaging/Install-Paperly.ps1"
   "${PROJECT_SOURCE_DIR}/packaging/RELEASE-NOTES.md"
   "${PROJECT_SOURCE_DIR}/packaging/README.md" DESTINATION .)
 install(FILES "${PROJECT_SOURCE_DIR}/deps/README.md" DESTINATION . RENAME DEPENDENCIES.md)

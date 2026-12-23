@@ -1,4 +1,6 @@
-# Paperly 0.8.0 dependency inventory
+# Paperly 0.9.0 dependency inventory
+
+Paperly itself is under the MIT License. The components below keep their own licenses.
 
 The Phase 8 installer uses Inno Setup 6.4.3 at build time. The editor and export dependencies remain at the Phase 6 pins below. The setup package includes the notices alongside the runtime. No compiler, Python or separate font installation is needed to run Paperly.
 

@@ -1,4 +1,20 @@
-# Paperly 0.8.0 release checklist
+# Paperly release checklist
+
+## 0.9.0 beta 1
+
+An unsigned beta for people who want to try it. The final 0.9.0 still needs everything under 0.8.0 below. Build and check it from the repository root, with fresh output folders:
+
+```powershell
+./packaging/Build-Release.ps1 -Output out/0.9.0-beta.1-x64
+$env:PYTHONPATH = 'out/export-tools/python'
+python tests/release.py out/0.9.0-beta.1-x64 out/0.9.0-beta.1-x64/stage out/beta-check/release
+python tests/release_beta.py out/0.9.0-beta.1-x64/Paperly-0.9.0-beta.1-x64-Setup.exe out/phase-eight-x64/stage out/beta-check/beta
+python tests/release_upgrade.py out/0.9.0-beta.1-x64/stage/Paperly.exe out/phase-eight-x64/stage/Paperly.exe out/beta-check/legacy
+```
+
+`release_beta.py` covers the interface choice in Setup and the upgrade from a 0.8.0 library. The other two are described below.
+
+## 0.8.0
 
 **18 December 2026 · Internal x64 candidate · Hold public release**
 

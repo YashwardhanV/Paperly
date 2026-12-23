@@ -21,7 +21,7 @@ foreach ($name in @('txt.exe','pdf.exe','epub.exe','pdfium.dll','fonts','license
     }
 }
 Copy-Item -LiteralPath $helpers -Destination $install -Recurse -Force
-foreach ($name in @('README.md','DEPENDENCIES.md','RELEASE-NOTES.md')) {
+foreach ($name in @('LICENSE','README.md','DEPENDENCIES.md','RELEASE-NOTES.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $install -Force
 }
 Copy-Item -LiteralPath $source -Destination $executable

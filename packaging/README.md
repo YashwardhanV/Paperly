@@ -1,4 +1,6 @@
-# Paperly for Windows x64 · 0.8.0
+# Paperly for Windows x64 · 0.9.0 beta 1
+
+Setup turns on the new interface unless you untick it. There, Ctrl+K finds notes and commands, Ctrl+/ lists every keyboard shortcut, and Ctrl+, opens Settings. **The rest of this guide describes the classic interface**, whose menus the new one keeps under the ⋯ button. The portable ZIP starts in classic. To switch, close Paperly and set `chrome=new` or `chrome=classic` under `[Editor]` in `writing.ini`, in the folder that holds your library.
 
 Close Paperly, Pagewren and Marginleaf. Run the x64 Setup executable as your regular Windows user. Setup installs under `%LOCALAPPDATA%\Programs\Paperly`. Search Start for **Paperly** or **Paperly Quick Note**. To update, back up first, quit and run the new setup. Use **Settings > Apps > Installed apps > Paperly > Uninstall** to remove the installed files and shortcuts. Your library, settings and backups stay in place.
 
@@ -67,7 +69,7 @@ Exports and temporary files contain readable text. Check the selected notes, aut
 
 Paperly looks for an existing library under `%LOCALAPPDATA%` in this order — `Paperly`, `Pagewren`, then `Marginleaf`. It opens the first library it finds in place, keeping settings and backups together. It never merges libraries. A fresh installation stores notes in `%LOCALAPPDATA%\Paperly`.
 
-Paperly 0.8.0 uses the same v5 library format as Phases 4 and 5. Before upgrading an older library to schema v5, Paperly creates a verified backup. For a Phase 3 library, the backup ends in `.v4-backup`. Keep that file if you may need to return to the previous app, which cannot open the upgraded database.
+Paperly 0.9.0 uses library format v6. Before upgrading an older library, Paperly creates a verified backup beside it. For a 0.8.0 library, the backup ends in `.v5-backup`. Keep that file if you may need to return to the previous app, which cannot open the upgraded database.
 
 - **Library > Version History** previews earlier text. Restoring a version makes a new revision, including the saved title, styles and annotations. It keeps the current notebook and order. Oversized replacements save a pre-edit version when the old text exceeds the undo budget.
 - **Library > Trash** lists deleted notes that can be restored.

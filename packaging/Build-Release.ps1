@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$Build = 'out/phase-eight-gcc-release',
-    [string]$Output = 'out/phase-eight-x64',
+    [string]$Build = 'out/ui-u7-gcc-release',
+    [string]$Output = 'out/0.9.0-beta.1-x64',
     [string]$CMake = 'out/DevTools/cmake-4.4.4-windows-x86_64/bin/cmake.exe',
     [string]$Compiler = 'out/DevTools/Inno/ISCC.exe',
     [string]$SignCommand
@@ -11,11 +11,11 @@ $root = (New-Item -ItemType Directory -Path $Output).FullName
 $stage = Join-Path $root 'stage'
 & $CMake --install $Build --prefix $stage
 if ($LASTEXITCODE) { throw 'Staging failed' }
-foreach ($name in 'Paperly.exe','Install-Paperly.ps1','README.md','DEPENDENCIES.md','RELEASE-NOTES.md','export/pdfium.dll','export/pdf.exe','export/epub.exe','export/txt.exe','export/licenses/sources.txt','export/fonts.sha256') {
+foreach ($name in 'Paperly.exe','LICENSE','Install-Paperly.ps1','README.md','DEPENDENCIES.md','RELEASE-NOTES.md','export/pdfium.dll','export/pdf.exe','export/epub.exe','export/txt.exe','export/licenses/sources.txt','export/fonts.sha256') {
     if (!(Test-Path -LiteralPath (Join-Path $stage $name) -PathType Leaf)) { throw "Missing $name" }
 }
 $editor = Get-Item -LiteralPath (Join-Path $stage 'Paperly.exe')
-if ($editor.VersionInfo.ProductVersion -ne '0.8.0') { throw 'Wrong editor version' }
+if ($editor.VersionInfo.ProductVersion -ne '0.9.0-beta.1') { throw 'Wrong editor version' }
 $flags = @('/Qp',"/DStage=$stage","/O$root")
 if ($SignCommand) {
     $flags += '/DPublisherSigning',"/Spublisher=$SignCommand"

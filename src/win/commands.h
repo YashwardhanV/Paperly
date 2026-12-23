@@ -44,6 +44,7 @@ constexpr UINT pastePlain = 319, copyForAi = 320, toggleTaskCommand = 321;
 constexpr UINT linkCommand = 322, unlinkCommand = 323, openLinkCommand = 324;
 constexpr UINT pinCommand = 325, todayCommand = 326, sortCommand = 327;
 constexpr UINT backCommand = 328, forwardCommand = 329, switchCommand = 330;  // U6: the notes of this session.
+constexpr UINT backupSettingsCommand = 331;  // U6: Settings, at the daily backup.
 
 // Library and study panel commands and control ids, in their Phase 4 order.
 enum PanelCommand : UINT {

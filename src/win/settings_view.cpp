@@ -176,7 +176,22 @@ void SettingsView::build() {
     control(button(settingsRestore, ButtonLook::secondary, L"Restore from a backup", L"Restore from a backup\u2026").handle(), 4);
     control(button(settingsOpenFolder, ButtonLook::secondary, L"Open data folder", L"Open data folder").handle(), 4);
     text(L"Back up now saves a checked copy wherever you choose, such as a USB drive or a OneDrive folder. Restoring "
-         L"opens the backup and keeps the current library. Automatic daily backups come in a later update.", Kind::note, 4);
+         L"opens the backup and keeps the current library.", Kind::note, 4);
+    text(L"Back up every day", Kind::label, 4);
+    text(L"A checked copy once a day, from a minute after Paperly starts. The last 7 days and 4 earlier weeks are kept.", Kind::note, 4);
+    control(button(settingsAutoBackup, ButtonLook::toggle, L"Back up every day").handle(), 4);
+    text(L"Folder for daily backups", Kind::label, 4);
+    backups_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 0, 0, 0, 0,
+                               page_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(settingsBackupFolder)), GetModuleHandleW(nullptr),
+                               nullptr);
+    nameControl(backups_, L"Folder for daily backups");
+    control(backups_, 4);
+    control(button(settingsChangeFolder, ButtonLook::secondary, L"Change the folder for daily backups", L"Change folder\u2026").handle(), 4);
+    control(button(settingsOpenBackups, ButtonLook::secondary, L"Open the folder for daily backups", L"Open folder").handle(), 4);
+    control(button(settingsUsualFolder, ButtonLook::secondary, L"Use the usual folder for daily backups", L"Use the usual folder").handle(), 4);
+    backupStatus_ = text(L"", Kind::note, 4);
+    SetWindowLongPtrW(backupStatus_, GWLP_ID, settingsBackupStatus);
+    text(L"The usual folder is on the same drive as your notes. A OneDrive folder also keeps them off this PC.", Kind::note, 4);
     // About.
     text(L"About", Kind::heading, 5);
     text(L"Paperly", Kind::label, 5);
@@ -201,6 +216,8 @@ void SettingsView::restyle() {
     }
     SendMessageW(location_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_->body), FALSE);
     themeControl(location_, t);
+    SendMessageW(backups_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_->body), FALSE);
+    themeControl(backups_, t);
     themeScrollbars(page_, t);
     layout();
     InvalidateRect(window_, nullptr, TRUE);
@@ -239,6 +256,10 @@ void SettingsView::focus() {
     if (!window_) return;
     // The first choice on the page, so Tab and arrows start where the settings are.
     SetFocus(buttons_[sectionCount]->handle());
+}
+
+void SettingsView::focusBackups() {
+    if (window_) SetFocus(GetDlgItem(page_, settingsAutoBackup));
 }
 
 void SettingsView::layout() {
@@ -382,20 +403,44 @@ void SettingsView::arrange() {
         auto& label = next();
         put(label.window, 0, y, width, d(20));
         y += d(24);
-        auto& field = next();
-        locationArea_ = {left, y, left + width, y + d(36)};
-        put(field.window, d(10), y + d(9), width - d(20), d(20));
-        y += d(36) + d(12);
-        int x = 0;
-        for (int k = 0; k < 3; ++k) {
-            auto& item = next();
-            const ChromeButton* b = nullptr;
-            for (const auto& owned : buttons_) if (owned->handle() == item.window) b = owned.get();
-            const int w = std::max(d(100), b ? b->preferredWidth(*fonts_) : d(140));
-            put(item.window, x, y, w, d(34));
-            x += w + d(8);
-        }
-        y += d(34) + d(12);
+        const auto path = [&](RECT& area) {
+            auto& field = next();
+            area = {left, y, left + width, y + d(36)};
+            put(field.window, d(10), y + d(9), width - d(20), d(20));
+            y += d(36) + d(12);
+        };
+        const auto three = [&] {
+            int x = 0;
+            for (int k = 0; k < 3; ++k) {
+                auto& item = next();
+                const ChromeButton* b = nullptr;
+                for (const auto& owned : buttons_) if (owned->handle() == item.window) b = owned.get();
+                const int w = std::max(d(100), b ? b->preferredWidth(*fonts_) : d(140));
+                // The next row, where this one is full.
+                if (x && x + w > width) x = 0, y += d(42);
+                put(item.window, x, y, w, d(34));
+                x += w + d(8);
+            }
+            y += d(34) + d(12);
+        };
+        path(locationArea_);
+        three();
+        note();
+        auto& title = next();
+        auto& description = next();
+        auto& toggle = next();
+        put(title.window, 0, y + d(8), width - d(64), d(20));
+        const int h = height(description.window, fonts_->meta, width - d(64));
+        put(description.window, 0, y + d(30), width - d(64), h + d(2));
+        const int rowHeight = std::max(d(56), d(36) + h);
+        put(toggle.window, width - d(48), y + (rowHeight - d(28)) / 2, d(48), d(28));
+        y += rowHeight + d(10);
+        auto& folder = next();
+        put(folder.window, 0, y, width, d(20));
+        y += d(24);
+        path(backupsArea_);
+        three();
+        note();
         note();
     }
     // About.
@@ -461,6 +506,8 @@ void SettingsView::refresh() {
         else if (id == settingsHideToolbar) b->on(state_.hideToolbar);
         else if (id == settingsToolbar) b->on(state_.toolbar);
         else if (id == settingsWrap) b->on(state_.wrap);
+        else if (id == settingsAutoBackup) b->on(state_.autoBackup);
+        else if (id == settingsUsualFolder) EnableWindow(b->handle(), !state_.usualFolder);
         else if (id == settingsJournal) {
             b->label(state_.journal);
             nameControl(b->handle(), (L"Notebook for Today: " + state_.journal).c_str());
@@ -474,6 +521,13 @@ void SettingsView::refresh() {
     SetWindowTextW(zoomValue_, zoom.c_str());
     nameControl(zoomValue_, (L"Zoom " + std::to_wstring(state_.zoom) + L" percent").c_str());
     SetWindowTextW(location_, state_.library.c_str());
+    SetWindowTextW(backups_, state_.backups.c_str());
+    wchar_t before[512]{};
+    GetWindowTextW(backupStatus_, before, 512);
+    if (state_.backupStatus != before) {
+        SetWindowTextW(backupStatus_, state_.backupStatus.c_str());
+        if (shown_) arrange();  // It can take another line.
+    }
     for (auto& item : items_) {
         if (item.section != 5 || item.kind != Kind::label) continue;
         SetWindowTextW(item.window, (L"Paperly " + state_.version).c_str());
@@ -507,6 +561,17 @@ void SettingsView::command(int id) {
     case settingsWrap: run = wordWrap; break;
     case settingsBackup: run = backupCommand; break;
     case settingsRestore: run = restoreLibraryCommand; break;
+    case settingsAutoBackup:
+    case settingsChangeFolder:
+    case settingsOpenBackups:
+    case settingsUsualFolder: {
+        const bool focused = GetFocus() == GetDlgItem(page_, id);
+        if (host_.backups) host_.backups(id);
+        refresh();
+        // Its button is off now, so the focus moves to one that works.
+        if (id == settingsUsualFolder && focused) SetFocus(GetDlgItem(page_, settingsChangeFolder));
+        return;
+    }
     case settingsJournal:
         if (host_.chooseJournal) host_.chooseJournal(GetDlgItem(page_, settingsJournal));
         refresh();
@@ -661,15 +726,17 @@ LRESULT SettingsView::page(UINT message, WPARAM wParam, LPARAM lParam) {
             if (t.rules)
                 for (const int y : dividers_)
                     c.fillRound({d(pagePad), y - scroll_, d(pagePad) + width, y - scroll_ + 1}, 0.f, t[Token::rule]);
-            RECT field = locationArea_;
-            OffsetRect(&field, 0, -scroll_);
-            const float r = static_cast<float>(d(6));
-            c.fillRound(field, r, t.field);
-            if (GetFocus() == location_) c.focusRing(field, r, t.contrast() ? t[Token::ink] : t[Token::accent], fonts_->dpi);
-            else {
-                RECT ring = field;
-                InflateRect(&ring, -1, -1);
-                c.strokeRound(ring, r, t.fieldRing, 1.f);
+            for (const auto& [area, control] : {std::pair{locationArea_, location_}, std::pair{backupsArea_, backups_}}) {
+                RECT field = area;
+                OffsetRect(&field, 0, -scroll_);
+                const float r = static_cast<float>(d(6));
+                c.fillRound(field, r, t.field);
+                if (GetFocus() == control) c.focusRing(field, r, t.contrast() ? t[Token::ink] : t[Token::accent], fonts_->dpi);
+                else {
+                    RECT ring = field;
+                    InflateRect(&ring, -1, -1);
+                    c.strokeRound(ring, r, t.fieldRing, 1.f);
+                }
             }
         });
         EndPaint(page_, &paint);
@@ -702,7 +769,7 @@ LRESULT SettingsView::page(UINT message, WPARAM wParam, LPARAM lParam) {
     case WM_CTLCOLOREDIT: {
         const auto dc = reinterpret_cast<HDC>(wParam);
         const auto control = reinterpret_cast<HWND>(lParam);
-        if (control == location_) {
+        if (control == location_ || control == backups_) {
             SetBkColor(dc, t.field);
             SetTextColor(dc, t[Token::ink]);
             return reinterpret_cast<LRESULT>(field_);
@@ -729,7 +796,7 @@ LRESULT SettingsView::page(UINT message, WPARAM wParam, LPARAM lParam) {
         const auto control = reinterpret_cast<HWND>(lParam);
         if (code == BN_SETFOCUS || code == EN_SETFOCUS) {
             reveal(control);
-            if (control == location_) InvalidateRect(page_, nullptr, FALSE);
+            if (control == location_ || control == backups_) InvalidateRect(page_, nullptr, FALSE);
         } else if (code == EN_KILLFOCUS) InvalidateRect(page_, nullptr, FALSE);
         else if (code == BN_CLICKED) command(LOWORD(wParam));
         return 0;

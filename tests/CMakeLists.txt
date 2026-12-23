@@ -103,3 +103,13 @@ target_compile_definitions(paperly_compare_test PRIVATE NOMINMAX)
 target_link_libraries(paperly_compare_test PRIVATE paperly_store)
 paperly_first_party(paperly_compare_test)
 add_test(NAME ui_compare COMMAND paperly_compare_test)
+
+# U6: the daily backup, which copies to keep, and how it gives way.
+add_executable(paperly_autobackup_test autobackup_test.cpp)
+target_compile_definitions(paperly_autobackup_test PRIVATE NOMINMAX)
+target_link_libraries(paperly_autobackup_test PRIVATE paperly_store)
+if(MINGW)
+  target_link_options(paperly_autobackup_test PRIVATE -municode)
+endif()
+paperly_first_party(paperly_autobackup_test)
+add_test(NAME ui_autobackup COMMAND paperly_autobackup_test)

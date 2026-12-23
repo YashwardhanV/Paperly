@@ -92,6 +92,9 @@ def main():
             run(sys.executable, ROOT / "tests/ui_sort.py", exe, evidence / "ui-sort")
             run(sys.executable, ROOT / "tests/ui_trail.py", exe, evidence / "ui-trail")
             run(sys.executable, ROOT / "tests/ui_versions.py", exe, evidence / "ui-versions")
+            run(sys.executable, ROOT / "tests/ui_backup.py", exe, evidence / "ui-backup")
+            if config == "Release":
+                run(sys.executable, ROOT / "tests/ui_backup.py", exe, evidence / "ui-backup-speed", "benchmark")
             run(sys.executable, ROOT / "tests/ui_sheets.py", exe, evidence / "ui-sheets", "journey", "screens")
             run(sys.executable, ROOT / "tests/ui_study.py", exe, evidence / "ui-study", "journey", "failures", "covers", "session", "screens")
             modes = ["surface", "session", "durability", "hotkey", "recovery", "large-note", "capture"]

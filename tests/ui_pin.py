@@ -52,6 +52,13 @@ def ini(h, key):
     return C.windll.kernel32.GetPrivateProfileIntW("Editor", key, -99, str(path))
 
 
+def write(editor, value):
+    """Types and waits for it: a sent command would overtake posted keys."""
+    size_before = len(logical(text(editor)))
+    type_text(editor, value)
+    until(lambda: len(logical(text(editor))) == size_before + len(value), "typed")
+
+
 def start(h, seeded=True):
     if seeded:
         seed_study(h)
@@ -114,10 +121,10 @@ def pins(h, results):
     press(notes, VK_RETURN)
     until(lambda: logical(text(editor)).startswith(collections) and focus(app) == editor, "opened")
     send(editor, EM_SETSEL, 0, 0)
-    type_text(editor, "Pinned ")
+    write(editor, "Pinned ")
     press_held(frame, editor, ord("P"), lambda: len(pinned(h)) == 3, "the open note is pinned", ctrl=True, alt=True)
     says(frame, "Note pinned")
-    type_text(editor, "twice ")
+    write(editor, "twice ")
     save(h, frame)
     assert query(h, "SELECT derived_title FROM notes WHERE id=10") == [("Pinned twice " + collections,)], "no conflict after a pin"
     until(lambda: titles(app, notes)[0].startswith("Pinned twice"), "first by the notebook's order")
@@ -155,13 +162,13 @@ def todays(h, results):
     # 1. The first use makes the notebook and the note, ready to type.
     whole = logical(text(editor))
     send(editor, EM_SETSEL, 0, 0)
-    type_text(editor, "Unsaved ")
+    write(editor, "Unsaved ")
     press_held(frame, editor, ord("D"), lambda: dated(h) and logical(text(editor)) == "", "today's note", ctrl=True)
     assert [book for book, _ in dated(h)] == ["Journal"], dated(h)
     assert query(h, "SELECT derived_title FROM notes WHERE id=10")[0][0].startswith("Unsaved "), "the open note was saved first"
     until(lambda: titles(app, notes) == [title] and focus(app) == editor, "its notebook is shown")
     assert any(v.startswith("Journal, notebook, 1 note") for v in rows(app, sidebar)), rows(app, sidebar)
-    type_text(editor, "Morning")
+    write(editor, "Morning")
     save(h, frame)
     assert dated(h) == [("Journal", "Morning")], dated(h)
 
@@ -174,7 +181,7 @@ def todays(h, results):
     until(lambda: logical(text(editor)).startswith("Generics"), "another note")
     press_held(frame, editor, ord("D"), lambda: logical(text(editor)) == "Morning" and caret(editor) == (7, 7),
                "today's note again", ctrl=True)
-    type_text(editor, " run")
+    write(editor, " run")
     typed(editor, "Morning run", "typing goes on at the end")
     save(h, frame)
     assert dated(h) == [("Journal", "Morning run")], dated(h)
@@ -216,7 +223,7 @@ def todays(h, results):
     assert len(titles(app, notes)) == 2, "Ribbons stays"
     command(frame, NEW_NOTE)
     until(lambda: logical(text(editor)) == "", "new note")
-    type_text(editor, "From ribbons")
+    write(editor, "From ribbons")
     save(h, frame)
     assert query(h, "SELECT notebook_id FROM notes WHERE derived_title='From ribbons'") == [(1,)]
     h.close(app, frame)
@@ -248,7 +255,7 @@ def notebook(h, results):
     choose(3, 2)
     command(frame, TODAY)
     until(lambda: [book for book, _ in dated(h)] == ["Java Notes"], "today's note in the chosen notebook")
-    type_text(editor, "Lecture")
+    write(editor, "Lecture")
     save(h, frame)
     assert not query(h, "SELECT id FROM notebooks WHERE title='Journal'"), "no Journal made"
 
@@ -301,7 +308,7 @@ def refusals(h, results):
     until(lambda: logical(text(editor)) == "", "new note")
     command(frame, PIN)
     says(frame, "Write or name this note first.")
-    type_text(editor, "Pin me")
+    write(editor, "Pin me")
     typed(editor, "Pin me", "typed")
     command(frame, PIN)
     until(lambda: pinned(h) == ["Pin me"], "a new note is saved, then pinned")
@@ -311,7 +318,7 @@ def refusals(h, results):
     frame = h.frame(app)
     editor = get_item(frame, EDITOR)
     until(lambda: text(editor) == "", "an empty Quick Note")
-    type_text(editor, "Quick")
+    write(editor, "Quick")
     command(frame, TODAY)
     command(frame, PIN)
     typed(editor, "Quick", "Quick Note stays")
@@ -332,7 +339,7 @@ def classic(h, results):
     command(frame, TODAY)
     command(frame, PIN)
     send(editor, EM_SETSEL, 0, 0)
-    type_text(editor, "Edited ")
+    write(editor, "Edited ")
     save(h, frame)
     h.close(app, frame)
     assert not dated(h) and pinned(h) == ["Streams and lambdas"] and ini(h, "journal") == -99

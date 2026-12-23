@@ -261,7 +261,7 @@ U4 removes every `DIALOGEX` box from `Paperly.rc`. Each one becomes an in-place 
 - Editing waits while the Export sheet is open. The notes are copied again only when the selection or order changes; a format option only renders again.
 - Confirmations that were message boxes are sheets too. U7 still turns some of them into Undo toasts.
 - Sheets use Windows 11's own corner radius instead of 12 DIP; on Windows 10 their corners are square.
-- Automatic backups wait for U6. The notebook Quick Note opens in, and the Keyboard section, wait for U7.
+- Automatic backups came in U6. The notebook Quick Note opens in, and the Keyboard section, wait for U7.
 - Settings offers Notebook, Clean and Study for new notebooks. Night is the dark theme, so it is the Dark choice.
 
 ## Phase U5 · Study and spaced review
@@ -328,9 +328,9 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - [x] Smart paste round-trips: copy as Markdown, paste back, and the blocks, spans and code bytes are identical. (Except paragraph alignment and marks inside code; see below.)
 - [x] Checklist state and link targets survive save, reopen, undo, version restore, backup and restore, and all three export formats.
 - [x] Renaming or moving a linked note keeps every link; backlinks update within one save.
-- [ ] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
+- [x] An automatic backup on the 10,000-note library adds no typing latency over the §06 gate and passes the existing restore validation.
 
-**Status (23 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, and Version history on `ui/u6-version-history`; automatic backups are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
+**Status (23 December 2026).** Smart paste is built on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, Version history on `ui/u6-version-history`, and automatic backups on `ui/u6-auto-backups`. All nine are built; their desktop checks are open. Build order: smart paste, Copy for AI, checklists, note links, Pin and Today, Sort Inbox, Ctrl+Tab and back/forward, version history, automatic backups. Evidence is in [progress](../PROGRESS.md#ui-u6). Deviations so far:
 
 - The round trip keeps text, roles, list depth, marks and code. Markdown has no form for paragraph alignment or for marks inside code, so those are not carried. Links come back as links only in the library they were copied from.
 - Copy as Markdown now escapes characters that would read as formatting, and uses `<em>`, `<strong>` and `<mark>` where markers cannot work, such as half a word.
@@ -373,6 +373,13 @@ U6 adds nine features chosen for how Paperly is used: capture from AI chats and 
 - So that an underline means one thing, links on this page are not underlined and done items are not struck through.
 - When a comparison would take too long, the rest is marked by whole paragraphs, not words.
 - Restore asks nothing, because the text it replaces is kept as a version.
+- The daily copy is named after its date and the PC, so two PCs can share a OneDrive folder. Each removes only its own old copies.
+- “7 daily and 4 weekly” counts copies, not calendar days: the newest 7, then the last one of each of the 4 weeks before them. Time away from Paperly never removes a copy. An old one goes only after a new one has passed its checks.
+- While Paperly stays open it looks again every hour, so a new day gets its copy without a restart. A session shorter than a minute makes none.
+- The copy waits until no key has been pressed for a second. Quick Note stops it, and it starts over afterwards.
+- A library with no notes is not copied, so starting over never pushes good copies out.
+- The `Backups` folder is created. A chosen folder that is not there is not, since its drive may only be unplugged. Paperly says so once a session and in Settings, and tries again every hour.
+- Classic makes no daily copy.
 
 ## Phase U7 · Feedback, first run, cleanup and release
 

@@ -31,6 +31,7 @@
 #include "review_view.h"
 #include "sort_view.h"
 #include "versions_view.h"
+#include "backup_runner.h"
 #include "trail.h"
 #include "schedule.h"
 #include "settings_view.h"
@@ -77,7 +78,9 @@ constexpr int titleBand = 44, captionWidth = 46;
 constexpr UINT codeMessage = WM_APP + 31;
 // The toolbar is made on a timer started once the editor takes input: WM_TIMER comes after any
 // pending WM_PAINT, so the first frame never waits for it, and it still fires where no paint arrives.
-constexpr UINT_PTR quietTimer = 2, chromeTimer = 3;
+constexpr UINT_PTR quietTimer = 2, chromeTimer = 3, backupTimer = 4;
+// U6: the daily backup starts a minute after launch, and the day is looked at again every hour.
+constexpr UINT backupFirst = 60000, backupLater = 3600000;
 constexpr int toolbarBand = 46, quietDelay = 400, concealAfter = 2000, typingPause = 1500;
 constexpr UINT codeChipBase = 800, codeChipLimit = 32;
 constexpr wchar_t recoveredCopyStatus[] = L"Copy saved. Inbox still needs attention.";
@@ -182,6 +185,9 @@ public:
         autoformat_ = saved.autoformat;
         newPaper_ = saved.newPaper;
         journal_ = saved.journal;
+        autoBackup_ = saved.autoBackup;
+        backupFolder_ = saved.backupFolder;
+        lastBackup_ = saved.lastBackup;
         shortcut_ = saved.shortcut;
         if (!profile_.empty()) {
             Renderer renderer{};
@@ -220,6 +226,7 @@ public:
             }
             if (message.message == WM_QUIT) break;
             motion_.input(message.message);
+            if (message.message >= WM_KEYFIRST && message.message <= WM_KEYLAST) backup_.typing();
             if (export_.keyboard(message)) continue;
             if (findWindow_ && IsDialogMessageW(findWindow_, &message)) continue;
             if (modern() && message.message == WM_SYSKEYDOWN) {
@@ -294,6 +301,7 @@ private:
         auto& self = *reinterpret_cast<App*>(data);
         try {
             if (!self.replacing_) self.motion_.input(message);
+            if (message == WM_CHAR || message == WM_IME_COMPOSITION) self.backup_.typing();
             if (self.revision_ && !self.replacing_) if (const auto done = self.revisionInput(message, wParam, lParam)) return *done;
             switch (message) {
             case WM_PAINT: {
@@ -566,6 +574,8 @@ private:
             motion_.stop("shutdown");
             saveWindow();
             KillTimer(window_, saveTimer);
+            KillTimer(window_, backupTimer);
+            backup_.stop();
             UnregisterHotKey(window_, hotkeyId);
             activation_.stop();
             PostQuitMessage(0);
@@ -718,6 +728,9 @@ private:
         p.autoformat = autoformat_;
         p.newPaper = newPaper_;
         p.journal = journal_;
+        p.autoBackup = autoBackup_;
+        p.backupFolder = backupFolder_;
+        p.lastBackup = lastBackup_;
         p.shortcut = shortcut_;
         return p;
     }
@@ -1134,6 +1147,7 @@ private:
             }
             return std::nullopt;
         case codeMessage: updateCodeChips(); return 0;
+        case backupMessage: backedUp(); return 0;
         case WM_NOTIFY: {
             const auto& header = *reinterpret_cast<const NMHDR*>(lParam);
             if (header.hwndFrom == editor_ && header.code == EN_SELCHANGE) selectionChanged();
@@ -1143,6 +1157,10 @@ private:
             if (wParam == chromeTimer) {
                 KillTimer(window_, chromeTimer);
                 if (toolbarOn_) ensureFormatBar();
+                return 0;
+            }
+            if (wParam == backupTimer) {
+                backUpToday();
                 return 0;
             }
             if (wParam != quietTimer) return std::nullopt;
@@ -1631,6 +1649,7 @@ private:
             return true;
         case dateCommand: insertDate(); return true;
         case noteInfoCommand: command(sourceCommand); return true;
+        case backupSettingsCommand: openBackupSettings(); return true;
         case exportShowCommand:
             toast_.hide();
             if (!exported_.empty()) {
@@ -2159,6 +2178,10 @@ private:
                 const auto* journal = journalBook();
                 state.journal = !journal ? L"Journal" : journal->id == 1 ? L"Inbox" : fromUtf8(journal->title);
                 state.library = preferences_.parent_path().wstring();
+                state.autoBackup = autoBackup_;
+                state.usualFolder = backupFolder_.empty();
+                state.backups = backupFolder().wstring();
+                state.backupStatus = backupStatus();
                 state.version = versionText();
                 return state;
             },
@@ -2168,7 +2191,115 @@ private:
             },
             [this] { ShellExecuteW(window_, L"explore", preferences_.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL); },
             [this] { closeSettings(); },
-            [this](HWND button) { chooseJournal(button); }});
+            [this](HWND button) { chooseJournal(button); },
+            [this](int id) { backupSetting(id); }});
+    }
+
+    // ---- chrome=new U6: the daily backup -------------------------------------------------------
+    std::filesystem::path backupFolder() const {
+        return backupFolder_.empty() ? preferences_.parent_path() / L"Backups" : std::filesystem::path(backupFolder_);
+    }
+
+    UINT backupDelay() const {
+        const auto test = profile_.empty() ? std::wstring{} : environment(L"PAPERLY_TEST_BACKUP_DELAY");
+        return test.empty() ? backupFirst : static_cast<UINT>(std::wcstoul(test.c_str(), nullptr, 10));
+    }
+
+    void backUpToday() {
+        KillTimer(window_, backupTimer);
+        if (!modern() || !autoBackup_) return;
+        // Not beside Quick Note, nor before the library has opened.
+        if (quick_ || loading_ || lastError_ == Operation::initialize || lastError_ == Operation::restoreLibrary) {
+            SetTimer(window_, backupTimer, backupDelay(), nullptr);
+            return;
+        }
+        if (backup_.running()) return;  // Its answer sets the timer.
+        backupCopying_ = backupFolder_;
+        if (backup_.start(window_, preferences_.parent_path(), backupFolder_)) trace_.mark("BackupStarted");
+        else SetTimer(window_, backupTimer, backupLater, nullptr);
+    }
+
+    void backedUp() {
+        const auto outcome = backup_.take();
+        if (!outcome) return;
+        // One that ended as the folder was changed says nothing about the new folder.
+        if (outcome->state == BackupState::stopped || backupCopying_ != backupFolder_) {
+            trace_.mark("BackupStopped");
+            if (autoBackup_) SetTimer(window_, backupTimer, quick_ ? backupDelay() : 1000, nullptr);
+            return;
+        }
+        if (autoBackup_) SetTimer(window_, backupTimer, backupLater, nullptr);
+        const bool failed = outcome->state == BackupState::failed || outcome->state == BackupState::missing;
+        if (failed) {
+            backupProblem_ = outcome->state == BackupState::missing ? L"The folder is not there. Connect its drive, or choose another folder." :
+                outcome->problem == StoreProblem::full ? L"The drive is full." :
+                outcome->problem == StoreProblem::access ? L"Paperly cannot write to the folder." :
+                outcome->problem == StoreProblem::invalid ? L"The library did not pass its checks. Use Back up now to try it yourself." :
+                L"The copy could not be finished.";
+            // Said once a session; Settings keeps saying it.
+            if (!std::exchange(backupTold_, true) && !quick_) {
+                toast_.show(L"Today\u2019s backup was not made", L"Settings", backupSettingsCommand);
+                announce(window_, (std::wstring(L"Today\u2019s backup was not made. ") + backupProblem_).c_str(), Urgency::important);
+            }
+        } else {
+            backupProblem_.clear();
+            if (outcome->when && outcome->when != lastBackup_) {
+                lastBackup_ = outcome->when;
+                savePreferences();
+            }
+        }
+        if (settingsOpen_) settings_.refresh();
+        trace_.mark(failed ? "BackupFailed" : outcome->state == BackupState::saved ? "BackupSaved" : "BackupNotNeeded");
+    }
+
+    std::wstring backupStatus() const {
+        std::wstring text = L"No daily copy yet.";
+        if (lastBackup_) {
+            const auto time = static_cast<std::time_t>(lastBackup_);
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            std::tm local{};
+            if (localtime_s(&local, &time) == 0) {
+                SYSTEMTIME then{};
+                then.wYear = static_cast<WORD>(local.tm_year + 1900);
+                then.wMonth = static_cast<WORD>(local.tm_mon + 1);
+                then.wDay = static_cast<WORD>(local.tm_mday);
+                then.wHour = static_cast<WORD>(local.tm_hour);
+                then.wMinute = static_cast<WORD>(local.tm_min);
+                text = L"Last daily copy: " + friendlyDate(then, now) + L".";
+            }
+        }
+        if (autoBackup_ && !backupProblem_.empty()) text = L"Today\u2019s backup was not made. " + backupProblem_ + L" Paperly tries again every hour. " + text;
+        return text;
+    }
+
+    void backupSetting(int id) {
+        if (id == settingsOpenBackups) {
+            // Before the first copy there is no folder yet, so the data folder opens.
+            std::error_code error;
+            const auto folder = std::filesystem::is_directory(backupFolder(), error) ? backupFolder() : preferences_.parent_path();
+            ShellExecuteW(window_, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return;
+        }
+        if (id == settingsAutoBackup) autoBackup_ = !autoBackup_;
+        else {
+            std::wstring folder;
+            if (id == settingsChangeFolder) {
+                folder = chooseBackupFolder(window_, backupFolder()).wstring();
+                if (folder.empty()) return;
+                if (folder == (preferences_.parent_path() / L"Backups").wstring()) folder.clear();
+            }
+            if (folder == backupFolder_) return;
+            backupFolder_ = std::move(folder);
+            lastBackup_ = 0;  // Nothing is known about this folder yet.
+        }
+        backupProblem_.clear();
+        backupTold_ = false;
+        savePreferences();
+        // A copy under way was for the old choice. The new one is made right away.
+        backup_.stop();
+        backupArmed_ = true;
+        if (autoBackup_ && !backup_.running()) SetTimer(window_, backupTimer, 1000, nullptr);
     }
 
     static std::wstring versionText() {
@@ -2200,6 +2331,12 @@ private:
         layout();
         settings_.focus();
         trace_.mark("SettingsOpen");
+    }
+
+    void openBackupSettings() {
+        toast_.hide();
+        if (!settingsOpen_) openSettings();
+        if (settingsOpen_) settings_.focusBackups();
     }
 
     void closeSettings() {
@@ -2960,6 +3097,7 @@ private:
         SetFocus(editor_);
         trace_.mark(capture ? "EditorCanAcceptInput" : "RestoredNoteEditable");
         if (modern() && !formatBar_.created() && !std::exchange(chromeQueued_, true)) SetTimer(window_, chromeTimer, 1, nullptr);
+        if (modern() && autoBackup_ && !std::exchange(backupArmed_, true)) SetTimer(window_, backupTimer, backupDelay(), nullptr);
         // Chrome drawn through Canvas starts only after the editor takes input.
         if (probeWanted_ && !std::exchange(probePosted_, true)) PostMessageW(window_, probeMessage, 0, 0);
     }
@@ -4031,7 +4169,7 @@ private:
         const bool recovery = restore && !working_ &&
             (loading_ || failedSave_ || lastError_ == Operation::initialize || lastError_ == Operation::restoreLibrary);
         if (session_.pending() != Action::none && !recovery) return;
-        auto path = chooseBackupFile(window_, restore);
+        auto path = chooseBackupFile(window_, restore, restore && modern() && lastBackup_ ? backupFolder() : std::filesystem::path{});
         if (path.empty()) return;
         if (restore && !confirmed(L"Restore Paperly Library",
                                   L"Open this backup as the active library? The current library will be kept.",
@@ -4565,6 +4703,7 @@ private:
             closePages();
             panels_.studying = panels_.drawer = false;
             quick_ = true;
+            backup_.stop();  // It starts over once Quick Note is done.
             replace(std::nullopt);
             setMode();
             ready(true);
@@ -5945,6 +6084,10 @@ private:
     bool sortOpen_{}, sortWaiting_{}, sortEmptied_{};
     VersionsView versions_;
     bool versionsOpen_{};
+    BackupRunner backup_;
+    bool autoBackup_{true}, backupArmed_{}, backupTold_{};
+    std::wstring backupFolder_, backupCopying_, backupProblem_;  // An empty folder is the usual one.
+    std::int64_t lastBackup_{};
     NoteId sorting_{}, sortAsked_{};  // The note a write from Sort Inbox is about, and the one a suggestion is for.
     std::int64_t openKey_{};
     std::string dueDay_;

@@ -58,11 +58,19 @@ int main() {
     p.newPaper = 1;
     p.shortcut = 1;
     p.journal = 5'000'000'000;
+    require(p.autoBackup && p.backupFolder.empty() && !p.lastBackup, "backups are on by default");
+    p.autoBackup = false;
+    p.backupFolder = L"D:\\100% मेरी\\बैकअप";
+    p.lastBackup = 1'800'000'000;
     p.save(ini);
     const auto back = Preferences::load(ini);
     require(back.theme == lightTheme && back.motion == 2 && back.zoom == 140, "round trip: shared values");
     require(!back.toolbar && !back.hideToolbar && back.autoformat && back.newPaper == 1 && back.shortcut == 1 && back.journal == 5'000'000'000,
             "round trip: chrome=new values");
+
+    require(!back.autoBackup && back.backupFolder == p.backupFolder && back.lastBackup == p.lastBackup, "round trip: backups, in any script");
+    write(folder / "relative.ini", "[Editor]\r\nbackupFolder=..\\elsewhere\r\n");
+    require(Preferences::load(folder / "relative.ini").backupFolder.empty(), "a folder that is not a full path is ignored");
 
     // Classic writes only what Phase 8 wrote.
     write(ini, "[Editor]\r\n");

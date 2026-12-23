@@ -203,6 +203,7 @@ constexpr CommandInfo table[] = {
     {pastePlain, Menu::none, L"Paste p&lain text", L"Paste plain text", L"clipboard raw markdown unformatted",
      {{FCONTROL | FSHIFT | FALT, 'V'}}, modern, nullptr},
     {exportShowCommand, Menu::none, L"Show in folder", L"Show the exported file", L"", {}, contextual | modern, nullptr},
+    {backupSettingsCommand, Menu::none, L"Daily backup", L"Open the daily backup settings", L"automatic backups folder onedrive copy", {}, modern, nullptr},
 };
 
 // {id, none}: command. {0, none}: separator. {0, submenu}: submenu.

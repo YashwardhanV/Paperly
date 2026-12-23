@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 namespace paperly {
 struct Preferences {
@@ -20,6 +21,10 @@ struct Preferences {
     int shortcut{};        // Quick Note from anywhere: 0 Ctrl+Alt+N, 1 Ctrl+Alt+Shift+N, 2 off
 
     std::int64_t journal{};  // Today's notebook id; 0 finds or creates one named Journal
+
+    bool autoBackup{true};       // A copy of the library once a day
+    std::wstring backupFolder;   // Empty: Backups in the data folder
+    std::int64_t lastBackup{};   // When the last copy was made, in Unix seconds
 
     static Preferences load(const std::filesystem::path& ini);
     // Writes every value. The chrome=new keys are written only when modern.

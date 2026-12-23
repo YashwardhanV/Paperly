@@ -3,7 +3,7 @@
 <a id="ui-u6"></a>
 ## UI rebuild U6 / New features / 23 December 2026
 
-**Eight of nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, and Version history on `ui/u6-version-history`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open, and so is the last feature, automatic backups.**
+**All nine features are built in `chrome=new`: smart paste on `ui/u6-smart-paste`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, Version history on `ui/u6-version-history`, and automatic backups on `ui/u6-auto-backups`. `chrome=classic` stays the default, pastes as before and passed every existing suite. The desktop checks are open.**
 
 - **Smart paste:** headings, lists, quotes, code blocks, bold, italic and highlight. A toast offers Undo. One Ctrl+Z gives the plain text back, a second removes it. Ctrl+Shift+Alt+V pastes plain text.
 - **When it formats:** a closed code fence, or two or more lines that start with a marker. Text copied from Paperly as plain text or code stays plain. Format as you type switches it off.
@@ -27,13 +27,14 @@
 - **Back and forward:** Alt+← and Alt+→ through the notes opened in this session, with the caret where it was. Notes in Trash are passed over.
 - **Version history:** a page with the note's versions by day, each with its time and how much longer or shorter it is than now. The chosen version shows read-only on its own paper, with added text underlined in green and removed text struck in red. F3 goes through the changes. Restore makes a new revision, and what it replaced becomes a version.
 - **How it compares:** paragraphs by block id, then by text, then words. It runs on the reader thread. No schema change.
+- **Automatic backups:** one checked copy of the library a day, a minute after launch, on a background-priority thread. The last 7 days and 4 earlier weeks are kept. Settings has the switch, the folder, and when the last copy was made or why it was not. The copy waits for typing, stops for Quick Note and for closing, and never leaves a half-made file under a backup's name.
 
 ### U6 exit gate
 
 - **Round trip.** Passed for everything Markdown can hold. `ui_markdown` exports and reads back 40,000 random notes with no difference, and pastes and undoes 40,000 more. In the app, 15 blocks and 3 marks came back identical in the library. Alignment and marks inside code have no Markdown form. Tasks and links are part of the random notes, and [`ui_links.py`](tests/ui_links.py) copies and pastes links in the app.
 - **Checklist state and link targets.** Passed. For checklists, `migration_test` covers save, reopen, identity and version restore, `library_test` a backup and restore, `shortcuts_test` undo and redo, and [`export_edges.py`](tests/export_edges.py) TXT and EPUB. [`export_pages.py`](tests/export_pages.py) finds the PDF boxes in all four presets; it is run by hand, not by `verify_x64.py`. For links, `library_test` covers version restore, Trash, permanent deletion, backup and restore; `shortcuts_test` undo and redo; `ui_links.py` save and reopen; and the same two export scripts all three formats.
 - **Renames and moves.** Passed. `library_test` and `ui_links.py` rename and move a linked note, and backlinks are right after one save.
-- The other items belong to the features still to come.
+- **Automatic backup on 10,000 notes.** Passed, in Release. 40 keys typed during 15 copies: dispatch p95 2.1 ms and input to paint p95 8.1 ms, against 2.1 and 8.4 ms with no backup and a limit of 32 ms. The slowest paint was 13.2 ms, against 10.2. The copy of 43.7 MiB takes 2.0 s when nobody types, and it passed the checks of a restore.
 
 ### Other checks
 
@@ -65,8 +66,12 @@
 - **Version history ([Debug log](out/ui-u6-versions-gcc-debug/evidence/results.log), [Release log](out/ui-u6-versions-gcc-release/evidence/results.log)).** Every step of `verify_x64.py` passed in both, with 15 CTest suites; `ui_versions.py` passed in Debug after its test fix below. The steps were started by a separate runner that ran the untimed ones four at a time and the Release timings alone, not by the script itself. [`tests/ui_versions.py`](tests/ui_versions.py) covers days and sizes, changes, F3, keys that must not reach the note, restore and back, a pruned version, a busy library with Retry, a small window, Quick Note, classic, and screenshots in light and dark. In Release: palette search p95 33.6 ms, note switch p95 48.7 ms, typing to paint p95 6.3 ms, 100 capture cycles at p95 paste 55.3 ms.
 - **The comparison itself:** `ui_compare` rebuilds both texts from 20,000 random pairs of notes with no difference. Two comparisons of 20,000 paragraphs and one long paragraph took 0.9 s together in Debug. How long the page takes to show a very large note was not measured.
 
+- **Automatic backups ([Debug log](out/ui-u6-backups-gcc-debug/evidence/results.log), [Release log](out/ui-u6-backups-gcc-release/evidence/results.log)).** Every step of `verify_x64.py` passed in both, with 16 CTest suites, started by the same separate runner; `ui_pin.py` passed in Debug after its test fix below. [`tests/ui_backup.py`](tests/ui_backup.py) covers the day's copy, the switch, a restart, a new day, a missing folder and its toast, a folder name in Hindi, typing and Quick Note during a copy, closing half-way, classic, and screenshots in light, dark and a small window. `ui_autobackup` keeps copies through a simulated year, stops a copy at every step, saves during a copy, and restores it. In Release: palette search p95 27.6 ms, note switch p95 55.6 ms, typing to paint p95 7.2 ms, 100 capture cycles at p95 paste 57.9 ms.
+
 ### Runs that did not count
 
+- The full Debug run for automatic backups failed in `ui_pin.py`, with typed text missing. It is the same test race as in `ui_versions.py`: a sent command overtook keys still in the queue. The build from before this feature failed the same way, 5 of 10 times under load. The test now waits for its typing and passed 15 of 15 in Debug and 5 of 5 in Release.
+- The first latency run for automatic backups caught only 6 keys during its one copy, too few for a p95. The test now goes through as many copies as 40 keys take.
 - The first Debug run for Version history failed in `ui_versions.py`, with a typed space missing. The test sent its command past keys still in the queue. With the command queued like real input, 247 tries lost nothing. The test now waits for its typing, and passed 3 of 3 on each build.
 - The first Release run for Sort Inbox stopped in `ui_sort.py`. The test typed before the notebook list's filter had the focus, so Enter took the first notebook. The test now waits for the filter; it passed 3 of 3 on each build, and the full Release run was repeated.
 - The first Release run for Pin and Today stopped in `export_ui.py`. A sheet is shown an instant before it blocks the one below, and the test looked in between. The app takes no input in that instant. The test now waits, and the full Release run was repeated.
@@ -84,6 +89,8 @@
 - Checklist boxes in high contrast on a real desktop (`surface_test` checks the pixels), and in EPUB readers.
 - Narrator on a pinned row, Today and Ribbons, and those rows in high contrast on a real desktop.
 - The notebook menu in Settings by mouse, and AltGr+P on a keyboard where it types a letter. The code for it has no test, because that needs another keyboard layout.
+- A daily backup in normal use: tests shorten the minute, and the hourly look, midnight and a real OneDrive folder were not tried. Picking a folder in the Windows dialog was tested only up to Cancel.
+- Narrator on the backup settings and the toast, and both in high contrast on a real desktop.
 - Narrator going through Version history, that page in high contrast on a real desktop, and its list and buttons by mouse.
 - Ctrl+Tab on a real keyboard, Narrator reading its rows, and the list in high contrast on a real desktop.
 - Narrator going through Sort Inbox, that page in high contrast on a real desktop, and its cards and the Sort button by mouse.

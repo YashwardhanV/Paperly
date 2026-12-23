@@ -3,6 +3,7 @@
 
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 
 #include <algorithm>
 #include <array>
@@ -280,7 +281,32 @@ bool saveCopy(HWND owner, std::wstring_view text) {
     return true;
 }
 
-std::filesystem::path chooseBackupFile(HWND owner, bool restore) {
+std::filesystem::path chooseBackupFolder(HWND owner, const std::filesystem::path& current) {
+    struct Release { void operator()(IUnknown* p) const { p->Release(); } };
+    const auto check = [](HRESULT result) { if (FAILED(result)) throw std::runtime_error("Could not open the folder dialog"); };
+    IFileOpenDialog* raw{};
+    check(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&raw)));
+    const std::unique_ptr<IFileOpenDialog, Release> dialog(raw);
+    check(dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR));
+    dialog->SetTitle(L"Choose a folder for daily backups");
+    IShellItem* start{};
+    if (SUCCEEDED(SHCreateItemFromParsingName(current.c_str(), nullptr, IID_PPV_ARGS(&start)))) {
+        dialog->SetFolder(start);
+        start->Release();
+    }
+    const auto shown = dialog->Show(owner);
+    if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
+    check(shown);
+    IShellItem* item{};
+    check(dialog->GetResult(&item));
+    const std::unique_ptr<IShellItem, Release> chosen(item);
+    PWSTR path{};
+    check(chosen->GetDisplayName(SIGDN_FILESYSPATH, &path));
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> owned(path, CoTaskMemFree);
+    return path;
+}
+
+std::filesystem::path chooseBackupFile(HWND owner, bool restore, const std::filesystem::path& folder) {
     std::array<wchar_t, 32768> buffer{};
     if (!restore) std::ranges::copy(L"Paperly backup.sqlite3", buffer.begin());
     OPENFILENAMEW dialog{};
@@ -291,6 +317,7 @@ std::filesystem::path chooseBackupFile(HWND owner, bool restore) {
     dialog.lpstrFile = buffer.data();
     dialog.nMaxFile = static_cast<DWORD>(buffer.size());
     dialog.lpstrDefExt = L"sqlite3";
+    if (!folder.empty()) dialog.lpstrInitialDir = folder.c_str();
     dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER |
                    (restore ? OFN_FILEMUSTEXIST : OFN_OVERWRITEPROMPT);
     const bool chosen = restore ? GetOpenFileNameW(&dialog) != 0 : GetSaveFileNameW(&dialog) != 0;

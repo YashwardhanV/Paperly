@@ -26,6 +26,8 @@ constexpr int settingsJournal = 534;       // Opens a menu of notebooks for Toda
 constexpr int settingsHotkeyBase = 540;   // Ctrl+Alt+N, Ctrl+Alt+Shift+N, Off
 constexpr int settingsMotionBase = 550;   // Follow Windows, Full, Reduced, Off
 constexpr int settingsBackup = 560, settingsOpenFolder = 561, settingsRestore = 562, settingsLocation = 563;
+constexpr int settingsAutoBackup = 564, settingsBackupFolder = 565, settingsChangeFolder = 566, settingsOpenBackups = 567,
+              settingsUsualFolder = 568, settingsBackupStatus = 569;
 constexpr int settingsSectionBase = 570;  // The section list on the left
 constexpr int settingsContentId = 590;
 
@@ -38,6 +40,9 @@ struct SettingsState {
     int newPaper{-1};
     std::wstring journal;  // The notebook Today uses
     std::wstring library;  // The data folder
+    bool autoBackup{}, usualFolder{true};
+    std::wstring backups;       // Where the daily copies go
+    std::wstring backupStatus;  // The last one, or what went wrong
     std::wstring version;
 };
 
@@ -50,6 +55,7 @@ public:
         std::function<void()> openFolder;
         std::function<void()> close;
         std::function<void(HWND button)> chooseJournal;
+        std::function<void(int)> backups;      // A settings…Backup… button: the switch and the folder
     };
 
     SettingsView() = default;
@@ -68,6 +74,7 @@ public:
     bool keyboard(MSG& message);
     bool hasFocus() const;
     void focus();
+    void focusBackups();
     HWND handle() const { return window_; }
 
 private:
@@ -103,8 +110,8 @@ private:
     std::vector<Item> items_;
     std::vector<int> sectionTop_;  // Pixel offset of each section on the page
     std::vector<int> dividers_;    // Lines between the Writing switches, in page pixels
-    RECT locationArea_{};
-    HWND zoomValue_{}, location_{}, title_{};
+    RECT locationArea_{}, backupsArea_{};
+    HWND zoomValue_{}, location_{}, title_{}, backups_{}, backupStatus_{};
     HBRUSH surface_{}, mica_{}, field_{};
     Canvas canvas_, pageCanvas_, paperCanvas_;
     int scroll_{}, pageHeight_{}, current_{};

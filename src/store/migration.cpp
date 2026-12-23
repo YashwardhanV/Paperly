@@ -291,16 +291,27 @@ void backupPhaseOne(sqlite3* source, sqlite3* destination) {
     backupDatabase(source, destination, 1);
 }
 
-void backupDatabase(sqlite3* source, sqlite3* destination, int version) {
+void backupDatabase(sqlite3* source, sqlite3* destination, int version, const std::function<bool()>& pace) {
     requireVersion(source, version);
     requireVersion(destination, 0);
     requireEmpty(destination);
     auto* backup = sqlite3_backup_init(destination, "main", source, "main");
     if (!backup) throw StoreError(sql::classify(sqlite3_errcode(destination)));
-    const int copied = sqlite3_backup_step(backup, -1);
+    constexpr int pages = 64;
+    int copied = sqlite3_backup_step(backup, pace ? pages : -1);
+    while (copied == SQLITE_OK && pace()) copied = sqlite3_backup_step(backup, pages);
+    if (copied == SQLITE_OK) copied = SQLITE_INTERRUPT;
     const int finished = sqlite3_backup_finish(backup);
     if (copied != SQLITE_DONE) throw StoreError(sql::classify(copied));
     check(finished);
+    // The checks read the whole copy, so they give way as well.
+    struct Handler {
+        sqlite3* db;
+        ~Handler() { sqlite3_progress_handler(db, 0, nullptr, nullptr); }
+    } handler{destination};
+    if (pace) sqlite3_progress_handler(destination, 5000, [](void* data) {
+        return (*static_cast<const std::function<bool()>*>(data))() ? 0 : 1;
+    }, const_cast<std::function<bool()>*>(&pace));
     requireVersion(destination, version);
     verifyDatabase(destination);
     verifySchema(destination, version);

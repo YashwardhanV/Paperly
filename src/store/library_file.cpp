@@ -67,19 +67,20 @@ private:
     std::wstring path_;
 };
 
-void snapshotFile(sqlite3* source, const std::string& destination, int version, bool upgrade) {
+void snapshotFile(sqlite3* source, const std::string& destination, int version, bool upgrade, const Pace& pace = {}) {
     auto copy = sql::open(destination, SQLITE_OPEN_READWRITE);
     sql::execute(copy.get(), "PRAGMA synchronous=FULL");
-    backupDatabase(source, copy.get(), version);
+    backupDatabase(source, copy.get(), version, pace);
     if (upgrade) prepareRestoredLibrary(copy.get(), version);
     sql::Statement journal(copy.get(), "PRAGMA journal_mode=DELETE");
     if (!journal.next() || journal.string(0) != "delete") throw StoreError(StoreProblem::access);
 }
 
-void publishSnapshot(sqlite3* source, const std::string& destination, int version) {
+void publishSnapshot(sqlite3* source, const std::string& destination, int version, const Pace& pace = {}) {
     const auto pending = destination + "." + uniqueSuffix() + ".pending";
     StagedFile file(pending);
-    snapshotFile(source, pending, version, false);
+    snapshotFile(source, pending, version, false, pace);
+    if (pace && !pace()) throw StoreError(StoreProblem::busy);
     file.publish(destination);
 }
 }
@@ -133,6 +134,19 @@ void backupLibraryFile(sqlite3* live, const std::string& destination) {
         throw StoreError(StoreProblem::conflict);
     }
     publishSnapshot(live, destination, libraryVersion);
+}
+
+bool copyLibrary(const std::string& directory, const std::string& destination, const Pace& pace) {
+    auto source = sql::open(activeLibraryFile(directory), SQLITE_OPEN_READONLY);
+    sql::check(sqlite3_busy_timeout(source.get(), 400));
+    // One read transaction for the whole copy: saves made meanwhile neither wait nor restart it.
+    sql::execute(source.get(), "BEGIN");
+    {
+        sql::Statement notes(source.get(), "SELECT 1 FROM notes LIMIT 1");
+        if (!notes.next()) return false;
+    }
+    publishSnapshot(source.get(), destination, libraryVersion, pace);
+    return true;
 }
 
 void restoreLibraryFile(const std::string& directory, const std::string& source) {

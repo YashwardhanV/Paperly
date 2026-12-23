@@ -51,7 +51,7 @@ Each phase gets its own branch, and new chrome runs only with `chrome=new`. `chr
   - [ ] Sort Inbox, on `ui/u6-sort-inbox`. Built. Tick it after the desktop checks: Narrator going through a few notes, high contrast, the Sort button and the notebook cards by mouse, and 150 % and 200 % scaling.
   - [ ] Ctrl+Tab and back/forward, on `ui/u6-ctrl-tab`. Built. Tick it after the desktop checks: Ctrl+Tab on a real keyboard, Narrator reading the rows, high contrast, and 150 % and 200 % scaling.
   - [ ] Version history with differences, on `ui/u6-version-history`. Built. Tick it after the desktop checks: Narrator on the list, the summary and the changes, high contrast, the list and buttons by mouse, and 150 % and 200 % scaling.
-  - [ ] Automatic backups.
+  - [ ] Automatic backups, on `ui/u6-auto-backups`. Built. Tick it after the desktop checks: a day of normal use with the real 60 seconds, a OneDrive folder chosen in the dialog, Narrator on the settings and the toast, high contrast, and 150 % and 200 % scaling.
 - [ ] U7 Feedback, first run, cleanup and release.
 
 ## Phase Eight / Release qualification in progress

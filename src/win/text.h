@@ -36,7 +36,10 @@ std::string deriveTitle(std::wstring_view text);
 bool fitsNote(std::wstring_view text);
 std::string newToken();
 bool saveCopy(HWND owner, std::wstring_view text);
-std::filesystem::path chooseBackupFile(HWND owner, bool restore);
+// folder: where the restore dialog starts. Empty leaves that to Windows.
+std::filesystem::path chooseBackupFile(HWND owner, bool restore, const std::filesystem::path& folder = {});
+// The backup folder. Empty when it was cancelled.
+std::filesystem::path chooseBackupFolder(HWND owner, const std::filesystem::path& current);
 std::wstring environment(const wchar_t* name);
 std::filesystem::path libraryDirectory(const std::filesystem::path& local);
 std::filesystem::path dataDirectory(const std::wstring& profile);

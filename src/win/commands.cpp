@@ -149,6 +149,7 @@ constexpr CommandInfo table[] = {
     {rowBookMenu, Menu::none, L"More", L"Notebook actions", L"", {}, row, nullptr},
     {rowCopyTitle, Menu::none, L"&Copy title", L"Copy note title", L"", {}, row, nullptr},
     {undoTrash, Menu::none, L"Undo", L"Undo move to Trash", L"", {}, row, nullptr},
+    {undoOrganize, Menu::none, L"Undo", L"Undo move or removed notebook", L"", {}, row, nullptr},
     {listDrawer, Menu::none, L"Notes", L"Show or hide the note list", L"", {}, row, nullptr},
 
     // chrome=new U3: writing settings, paper styles, the toolbar menus and the selection bubble.

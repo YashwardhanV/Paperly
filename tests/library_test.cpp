@@ -481,6 +481,62 @@ void sortInbox(const fs::path& path) {
     check(refused,"a note in Trash is not moved back");
 }
 
+// U7: what organize gives back undoes a move and a removed notebook.
+void undoOrganize(const fs::path& path) {
+    Store store(path);
+    Appearance look;
+    look.ruled = true;
+    const auto java = store.organize(0,{Mutation::create,0,"Java",look});
+    const auto travel = store.organize(0,{Mutation::create,0,"Travel"});
+    std::vector<NoteId> ids;
+    for (int i = 0; i < 4; ++i) {
+        const auto name = "note " + std::to_string(i);
+        ids.push_back(store.save(Note{0,0,name,name,name},name).id);
+        store.organize(ids.back(),{Mutation::move,java});
+    }
+    store.organize(ids[2],{Mutation::pin,java});
+    const auto order = [&](NoteId book) {
+        std::vector<NoteId> found;
+        for (const auto& hit : browse(path,{book}).hits) found.push_back(hit.note);
+        return found;
+    };
+    const auto before = order(java);
+
+    std::optional<LibraryChange> back;
+    store.organize(ids[1],{Mutation::move,travel},&back);
+    check(back && back->kind == Mutation::move && back->notebook == java && order(travel) == std::vector{ids[1]},"move gives its undo");
+    store.organize(ids[1],LibraryChange{*back});
+    check(order(java) == before,"undone move keeps the order");
+    store.organize(ids[1],{Mutation::up,java},&back);
+    check(!back,"a reorder has no undo");
+    store.organize(ids[1],{Mutation::down,java});
+
+    store.trash(ids[3],true);
+    const auto live = order(java);
+    const auto books = [&] { return browse(path,{}).books; };
+    const auto shelf = books();
+    store.organize(0,{Mutation::remove,java},&back);
+    check(books().size() == shelf.size()-1 && order(1).size() == 3,"removed to Inbox");
+    check(store.organize(0,*back) == java,"the notebook has its id again");
+    check(order(java) == live && order(1).empty(),"its notes are back in order");
+    check(books().at(1).title == "Java" && books().at(1).defaults == look,"and its name, place and paper");
+    store.trash(ids[3],false);
+    check(store.load(ids[3])->notebook == java,"a note that was in Trash belongs to it too");
+    store.trash(ids[3],true);
+
+    store.organize(0,{Mutation::discard,java},&back);
+    check(browse(path,{-1}).hits.size() == 4,"discarded to Trash");
+    // Since then: one note deleted forever, one restored and moved away, and the id taken.
+    store.purge(ids[0]);
+    store.trash(ids[1],false);
+    store.organize(ids[1],{Mutation::move,travel});
+    const auto other = store.organize(0,{Mutation::create,0,"Other"});
+    const auto again = store.organize(0,*back);
+    check(again != other && books().size() == 4,"a new notebook keeps its id");
+    check(order(again) == std::vector{ids[2]} && order(travel) == std::vector{ids[1]},"later changes stay");
+    check(browse(path,{-1}).hits.size() == 1 && !store.load(ids[3]),"a note trashed before stays in Trash");
+}
+
 int main() {
     const auto path = fs::temp_directory_path()/("paperly-library-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -492,8 +548,9 @@ int main() {
         noteLinks(path/"links");
         pinsAndToday(path/"pins");
         sortInbox(path/"sort");
+        undoOrganize(path/"undo");
         fs::remove_all(path);
-        std::cout << "Library navigation, annotations, search, paging, notebook paper and note facts passed\n";
+        std::cout << "Library navigation, annotations, search, paging, notebook paper, note facts and undo passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << " at " << path << '\n';
         return 1;

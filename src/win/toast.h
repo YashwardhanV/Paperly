@@ -24,6 +24,8 @@ public:
     void hide();
     bool visible() const { return visible_; }
     UINT command() const { return visible_ ? command_ : 0; }
+    // The command of an Undo toast, which Ctrl+Z in the library runs; 0 for any other action.
+    UINT undo() const { return undo_ ? command() : 0; }
     // Places the toast centred at the bottom of area.
     void place(const RECT& area);
     void restyle();
@@ -44,6 +46,6 @@ private:
     std::wstring message_;
     UINT command_{};
     RECT area_{};
-    bool visible_{};
+    bool visible_{}, undo_{};
 };
 }

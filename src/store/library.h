@@ -4,6 +4,7 @@
 #include "note.h"
 #include <filesystem>
 #include <functional>
+#include <memory>
 
 namespace paperly {
 struct Notebook {
@@ -14,7 +15,20 @@ struct Notebook {
 // renameNote sets the manual title of a note that is not open in the editor; an
 // empty name returns it to its first line. pin and unpin (U6) leave the note's revision alone,
 // so an editor that holds the note can still save it.
-enum class Mutation { create, rename, remove, discard, move, up, down, bookUp, bookDown, renameNote, pin, unpin };
+enum class Mutation { create, rename, remove, discard, move, up, down, bookUp, bookDown, renameNote, pin, unpin, restoreBook };
+// A notebook that remove or discard took away, with what it takes to put it back (U7).
+struct RemovedBook {
+    struct Item {
+        NoteId note{};
+        std::int64_t position{};
+        bool live{};
+    };
+    NoteId id{};
+    std::string title, look;
+    std::int64_t position{};
+    bool discarded{};  // Its live notes went to Trash.
+    std::vector<Item> notes;
+};
 struct LibraryChange {
     Mutation kind{};
     NoteId notebook{};
@@ -23,6 +37,8 @@ struct LibraryChange {
     std::optional<Appearance> defaults{};
     // move: the note's place in the notebook, to undo a move (U6). Without one it goes last.
     std::optional<std::int64_t> position{};
+    // restoreBook only.
+    std::shared_ptr<const RemovedBook> removed{};
 };
 // typing: words, with a prefix match on the last word only (the word still being typed).
 enum class SearchMode { words, prefix, literal, typing };

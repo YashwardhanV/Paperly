@@ -59,7 +59,8 @@ enum PanelCommand : UINT {
 enum RowCommand : UINT {
     rowOpen = 440, rowRename, rowMove, rowTrash, rowRestore, rowPurge, rowUp, rowDown, rowNewNote,
     rowNewBook, rowBookMenu, rowCopyTitle, undoTrash, listDrawer,
-    rowCopyMarkdown, rowCopyForAi, rowPin
+    rowCopyMarkdown, rowCopyForAi, rowPin,
+    undoOrganize  // U7: the toast's Undo for a move or a removed notebook.
 };
 
 enum class Menu : unsigned char { none, bar, file, hotkey, edit, library, organize, study, view, motion, format, ink };

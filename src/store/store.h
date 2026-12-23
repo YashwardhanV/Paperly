@@ -24,7 +24,8 @@ public:
     Note save(const Note& snapshot, const std::string& batch, CommitTiming* timing = nullptr);
     Appearance defaults(NoteId notebook = 1);
     void setDefaults(NoteId notebook, const Appearance& value);
-    NoteId organize(NoteId note, const LibraryChange& change);
+    // inverse, when given, is what undoes a move or the removal of a notebook (U7); others leave it empty.
+    NoteId organize(NoteId note, const LibraryChange& change, std::optional<LibraryChange>* inverse = nullptr);
     void saveView(const Note& view);
     std::vector<RevisionInfo> revisions(NoteId note);
     std::optional<Note> revision(NoteId note, std::int64_t revisionId);

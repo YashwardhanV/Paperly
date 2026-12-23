@@ -38,6 +38,7 @@ struct Completion {
     CommitTiming commit;
     Appearance defaults, inboxDefaults;
     LibraryChange change{};
+    std::optional<LibraryChange> inverse{};  // organize: what undoes it, when it can be undone.
 };
 
 // A review grade, or a question's new wording (U5). These have their own queue: they never wait

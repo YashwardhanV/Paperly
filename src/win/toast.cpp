@@ -88,6 +88,10 @@ void Toast::show(std::wstring text, std::wstring action, UINT command) {
     message_ = std::move(text);
     command_ = command;
     SetWindowTextW(text_, message_.c_str());
+    // Only an Undo has a key: Ctrl+Z in the library, or on the page right after a paste.
+    const bool undo = action == L"Undo";
+    undo_ = undo;
+    action_.hint(undo ? L"Ctrl+Z" : L"");
     action_.label(action);
     SetWindowTextW(action_.handle(), action.c_str());
     visible_ = true;
@@ -95,7 +99,7 @@ void Toast::show(std::wstring text, std::wstring action, UINT command) {
     ShowWindow(window_, SW_SHOWNA);
     InvalidateRect(window_, nullptr, TRUE);
     SetTimer(window_, hideTimer, visibleMs, nullptr);
-    announce(window_, (message_ + L". " + action + L" with Ctrl+Z.").c_str(), Urgency::important);
+    announce(window_, (message_ + (undo ? L". Undo with Ctrl+Z." : L"")).c_str(), Urgency::important);
 }
 
 void Toast::hide() {

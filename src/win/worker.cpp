@@ -104,7 +104,7 @@ void Worker::run(HWND window, const std::wstring& profile) {
             switch (request.operation) {
             case Operation::organize:
                 result.change = request.change;
-                result.change.notebook = store->organize(request.note.id, request.change);
+                result.change.notebook = store->organize(request.note.id, request.change, &result.inverse);
                 result.defaults = store->defaults(result.change.notebook);
                 break;
             case Operation::initialize: result.defaults = store->defaults(); break;

@@ -1466,8 +1466,8 @@ private:
             }
             return false;
         }
-        if (control && !shift && message.wParam == 'Z' && toast_.command() && library_.hasFocus()) {
-            command(toast_.command());
+        if (control && !shift && message.wParam == 'Z' && toast_.undo() && library_.hasFocus()) {
+            command(toast_.undo());
             return true;
         }
         if (library_.keyboard(message)) return true;
@@ -1581,9 +1581,7 @@ private:
             return true;
         case trashCommand: {
             if (!note_.id || !editable_ || composing_ || session_.pending() != Action::none) return true;
-            const auto name = !manualTitle_.empty() ? fromUtf8(manualTitle_) :
-                note_.title.empty() ? std::wstring(L"Untitled") : fromUtf8(note_.title);
-            trashed_ = Trashed{note_.id, name, true};
+            trashed_ = Trashed{note_.id, openName(), true};
             request(Action::trash);
             return true;
         }
@@ -1606,6 +1604,7 @@ private:
         case forwardCommand: stepNote(id == backCommand); return true;
         case switchCommand: openSwitcher(false); return true;
         case undoTrash: undoTrashCommand(); return true;
+        case undoOrganize: undoOrganizeCommand(); return true;
         case toolbarCommand:
             toolbarOn_ = !toolbarOn_;
             if (toolbarOn_) ensureFormatBar();
@@ -3050,6 +3049,62 @@ private:
         } else aim(Action::reinstate, trashed.note);
     }
 
+    std::wstring openName() const {
+        return !manualTitle_.empty() ? fromUtf8(manualTitle_) : note_.title.empty() ? std::wstring(L"Untitled") : fromUtf8(note_.title);
+    }
+
+    // A move or a removed notebook, with Undo (U7). Called before the list is read again: the
+    // name of a moved row is still in it. A change that was itself an undo offers nothing.
+    void organizeToast(const Completion& result) {
+        if (!modern() || quick_ || !result.inverse) return;
+        const auto& change = result.change;
+        std::wstring text;
+        if (change.kind == Mutation::move) {
+            if (change.position || result.inverse->notebook == change.notebook) return;
+            std::wstring name = L"Untitled";
+            if (result.noteId == note_.id) name = openName();
+            else for (const auto& hit : panels_.page.hits)
+                if (hit.note == result.noteId && !hit.title.empty()) name = fromUtf8(hit.title);
+            const auto* book = panels_.book(change.notebook);
+            text = L"Moved \u201C" + name + L"\u201D to " + (change.notebook == 1 || !book ? std::wstring(L"Inbox") : fromUtf8(book->title));
+        } else {
+            text = L"Removed \u201C" + fromUtf8(result.inverse->removed->title) + L"\u201D";
+        }
+        organized_ = Organized{result.noteId, *result.inverse};
+        toast_.show(text, L"Undo", undoOrganize);
+    }
+
+    void undoOrganizeCommand() {
+        toast_.hide();
+        if (!organized_ || quick_) return;
+        if (!organizeReady()) return;
+        undoing_ = *std::exchange(organized_, std::nullopt);
+        change_ = undoing_.change;
+        if (change_.kind == Mutation::move && undoing_.note != note_.id) aim(Action::organize, undoing_.note);
+        else request(Action::organize);
+    }
+
+    // The notebook is back. Its note that was open is opened again.
+    bool notebookRestored(const Completion& result) {
+        const auto book = result.change.notebook;
+        const auto undone = std::exchange(undoing_, Organized{});
+        if (undone.journal) keepJournal(book);
+        trace_.mark("NotebookRestored");
+        if (undone.reopen) {
+            panels_.selectBook(book);
+            load(undone.reopen);
+            return true;
+        }
+        const bool held = result.change.removed && std::ranges::any_of(result.change.removed->notes,
+            [this](const RemovedBook::Item& item) { return item.note == note_.id; });
+        if (held && note_.id && note_.notebook == 1) {
+            note_.notebook = book;
+            defaults_ = result.defaults;
+            if (!appearance_) palette();
+        }
+        return false;
+    }
+
     void status(const wchar_t* value, bool spoken = true) const {
         if (!status_) return;
         wchar_t current[256]{};
@@ -4390,21 +4445,27 @@ private:
                 startToday();
                 return;
             }
+            organizeToast(result);
             // Ids can come back for a new notebook, so a removed one is forgotten.
-            if ((done == Mutation::remove || done == Mutation::discard) && change_.notebook == journal_) keepJournal(0);
+            if ((done == Mutation::remove || done == Mutation::discard) && change_.notebook == journal_) {
+                keepJournal(0);
+                if (organized_) organized_->journal = true;
+            }
+            if (done == Mutation::restoreBook && notebookRestored(result)) return;
             if (targeted || done == Mutation::pin || done == Mutation::unpin) {
                 // A row action on a note other than the open one: the editor keeps its note.
                 enableEditing(true);
                 panels_.refresh();
                 status(done == Mutation::renameNote ? L"Note renamed" : done == Mutation::move ? L"Note moved" :
                        done == Mutation::pin ? L"Note pinned" : done == Mutation::unpin ? L"Note unpinned" :
-                       L"Library updated");
+                       L"Library updated", !(modern() && done == Mutation::move));  // The toast is spoken.
                 break;
             }
             const auto kind = done;
             const auto book = result.change.notebook;
             const bool removed = kind == Mutation::remove || kind == Mutation::discard;
             if (removed && note_.notebook == change_.notebook && kind == Mutation::discard && note_.id) {
+                if (organized_) organized_->reopen = note_.id;
                 panels_.selectBook(1);
                 replace(std::nullopt);
                 load(0);
@@ -4420,7 +4481,7 @@ private:
             enableEditing(true);
             if (std::exchange(restoreSearch_,false) && panels_.left) SetFocus(panels_.item(searchBox));
             else if (!panels_.hasFocus() && !library_.hasFocus()) SetFocus(editor_);
-            status(L"Library updated");
+            status(L"Library updated", !(modern() && (kind == Mutation::move || removed)));
             break;
         }
         case Operation::defaults:
@@ -4546,6 +4607,9 @@ private:
             panels_.query.after = {};
             keepJournal(0);  // Another library's ids mean other notebooks.
             trail_.clear();
+            trashed_.reset();
+            organized_.reset();
+            toast_.hide();
             checkpointEdit_ = {};
             replace(std::nullopt);
             load(0);
@@ -5993,6 +6057,13 @@ private:
         std::wstring title;
         bool active{};
     };
+    // U7: a move or a removed notebook that the toast can undo.
+    struct Organized {
+        NoteId note{};
+        LibraryChange change{};
+        NoteId reopen{};  // The open note that went to Trash with its notebook.
+        bool journal{};   // The notebook was Today's.
+    };
     ChromeFonts chromeFonts_;
     Reader reader_;
     Palette palette_;
@@ -6037,6 +6108,8 @@ private:
     HWND paletteReturn_{};
     Target target_{};
     std::optional<Trashed> trashed_;
+    std::optional<Organized> organized_;
+    Organized undoing_{};
     int captionHot_{}, captionDown_{}, pageLeft_{};
     bool active_{true}, ncTracking_{}, libraryHidden_{}, targeted_{}, failedTargeted_{};
     HWND findWindow_{};

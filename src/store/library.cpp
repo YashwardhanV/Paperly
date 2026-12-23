@@ -400,8 +400,9 @@ void counts(sqlite3* db, Page& page) {
 }
 }
 
-NoteId Store::organize(NoteId note, const LibraryChange& change) {
+NoteId Store::organize(NoteId note, const LibraryChange& change, std::optional<LibraryChange>* inverse) {
     sql::Transaction transaction(db_);
+    std::optional<LibraryChange> back;
     auto id = change.notebook;
     switch (change.kind) {
     case Mutation::create:
@@ -427,6 +428,22 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
     case Mutation::remove:
     case Mutation::discard: {
         if (id <= 1) throw StoreError(StoreProblem::conflict);
+        if (inverse) {
+            auto removed = std::make_shared<RemovedBook>();
+            removed->id = id;
+            removed->discarded = change.kind == Mutation::discard;
+            Statement book(db_,"SELECT title,appearance,sort_key FROM notebooks WHERE id=?");
+            book.bind(1,id);
+            if (!book.next()) throw StoreError(StoreProblem::conflict);
+            removed->title = book.string(0);
+            removed->look = book.string(1);
+            removed->position = book.number(2);
+            Statement notes(db_,"SELECT id,sort_key,deleted_utc IS NULL FROM notes WHERE notebook_id=?");
+            notes.bind(1,id);
+            while (notes.next()) removed->notes.push_back({notes.number(0),notes.number(1),notes.number(2) != 0});
+            back.emplace(LibraryChange{Mutation::restoreBook,id});
+            back->removed = std::move(removed);
+        }
         Statement transfer(db_,R"sql(
             WITH moved AS MATERIALIZED (
                 SELECT id,coalesce((SELECT max(sort_key) FROM notes WHERE notebook_id=1),0)
@@ -442,8 +459,44 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
         id = 1;
         break;
     }
+    case Mutation::restoreBook: {
+        if (!change.removed) throw StoreError(StoreProblem::conflict);
+        const auto& removed = *change.removed;
+        // Its id is free unless a notebook was made since; notebook ids can come back.
+        Statement taken(db_,"SELECT 1 FROM notebooks WHERE id=?");
+        taken.bind(1,removed.id);
+        const bool reuse = !taken.next();
+        Statement book(db_,"INSERT INTO notebooks(id,title,appearance,sort_key) VALUES(?,?,?,?)");
+        if (reuse) book.bind(1,removed.id);
+        else book.bindNull(1);
+        book.bind(2,removed.title);
+        book.bind(3,removed.look);
+        book.bind(4,removed.position);
+        book.next();
+        id = sqlite3_last_insert_rowid(db_);
+        // A note moved elsewhere or deleted forever since stays as it is.
+        Statement item(db_,"UPDATE notes SET notebook_id=?2,sort_key=?3,deleted_utc=CASE WHEN ?4 THEN NULL ELSE deleted_utc END "
+                           "WHERE id=?1 AND notebook_id=1");
+        for (const auto& entry : removed.notes) {
+            item.bind(1,entry.note);
+            item.bind(2,id);
+            item.bind(3,entry.position);
+            item.bind(4,removed.discarded && entry.live);
+            item.next();
+            item.reset();
+        }
+        break;
+    }
     case Mutation::move:
         if (id <= 0) throw StoreError(StoreProblem::conflict);
+        if (inverse) {
+            Statement place(db_,"SELECT notebook_id,sort_key FROM notes WHERE id=? AND deleted_utc IS NULL");
+            place.bind(1,note);
+            if (place.next()) {
+                back.emplace(LibraryChange{Mutation::move,place.number(0)});
+                back->position = place.number(1);
+            }
+        }
         if (change.position) {
             Statement back(db_,"UPDATE notes SET notebook_id=?2,sort_key=?3 WHERE id=?1 AND deleted_utc IS NULL");
             back.bind(1,note);
@@ -480,6 +533,7 @@ NoteId Store::organize(NoteId note, const LibraryChange& change) {
     }
     }
     transaction.commit();
+    if (inverse) *inverse = std::move(back);
     return id;
 }
 

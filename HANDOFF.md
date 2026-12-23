@@ -2,7 +2,7 @@
 
 ## UI rebuild / U0–U7 / 23 December 2026
 
-U7 steps 1–6 are built and wait for their desktop checks: Undo toasts on `ui/u7-undo` (cut from `ui/u6-auto-backups`), the save banner on `ui/u7-save-banner`, empty states on `ui/u7-empty-states`, the welcome on `ui/u7-welcome`, the keyboard sheet on `ui/u7-keyboard`, and Quick Note on `ui/u7-quick-note`, each cut from the one before. **Next:** do the open desktop checks in [TODO](TODO.md#ui-rebuild--plan), then delete the old UI and release 0.9.0.
+U7 steps 1–6 are built and wait for their desktop checks: Undo toasts on `ui/u7-undo` (cut from `ui/u6-auto-backups`), the save banner on `ui/u7-save-banner`, empty states on `ui/u7-empty-states`, the welcome on `ui/u7-welcome`, the keyboard sheet on `ui/u7-keyboard`, and Quick Note on `ui/u7-quick-note`, each cut from the one before. **Next:** do the open desktop checks in [TODO](TODO.md#ui-rebuild--plan), then delete the old UI. Version 1.0.0 was released on 23 December 2026 with both interfaces, before those checks.
 
 U4 (sheets and Settings) and U5 (study and spaced review) are built and wait for their desktop checks. All nine U6 features (new features) are built too, and wait for theirs: smart paste is built on `ui/u6-smart-paste`, cut from `ui/u5-study-review`, Copy for AI on `ui/u6-copy-for-ai`, checklists on `ui/u6-checklists`, note links on `ui/u6-note-links`, Pin and Today on `ui/u6-pin-today`, Sort Inbox on `ui/u6-sort-inbox`, Ctrl+Tab with back and forward on `ui/u6-ctrl-tab`, Version history on `ui/u6-version-history`, and automatic backups on `ui/u6-auto-backups`, each cut from the one before.
 

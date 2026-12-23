@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Paperly VERSION 0.9.0 LANGUAGES C CXX RC)
+project(Paperly VERSION 1.0.0 LANGUAGES C CXX RC)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Paperly requires a 64-bit Windows toolchain")

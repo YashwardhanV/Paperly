@@ -1,6 +1,6 @@
-# Paperly 0.9.0 beta 1 · Windows x64
+# Paperly 1.0.0 · Windows x64
 
-The first public beta. It is not signed, so Windows SmartScreen may warn about an unknown publisher.
+The first full release. The download is not signed, so Windows SmartScreen may warn about an unknown publisher.
 
 **Before you upgrade from 0.8.0:** back up your library. The first start upgrades it to format v6, in either interface, and 0.8.0 cannot open it afterwards. Paperly keeps a verified copy beside it, ending in `.v5-backup`.
 

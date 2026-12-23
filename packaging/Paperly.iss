@@ -1,9 +1,8 @@
-#define Version "0.9.0"
-#define Label "0.9.0-beta.1"
+#define Version "1.0.0"
 [Setup]
 AppId=Paperly
 AppName=Paperly
-AppVersion={#Label}
+AppVersion={#Version}
 VersionInfoVersion={#Version}.0
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -18,7 +17,7 @@ CreateUninstallRegKey=RegisterInstallation
 CloseApplications=no
 RestartApplications=no
 WizardStyle=modern
-OutputBaseFilename=Paperly-{#Label}-x64-Setup
+OutputBaseFilename=Paperly-{#Version}-x64-Setup
 Compression=lzma2/fast
 SolidCompression=yes
 SetupLogging=yes

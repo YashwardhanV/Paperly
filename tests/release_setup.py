@@ -1,5 +1,5 @@
-"""Setup of a 0.9.0 beta, isolated: the choice of interface, and an upgrade from 0.8.0 with notes.
-Usage: release_beta.py NEW-Setup.exe OLD-STAGE fresh-evidence"""
+"""Setup, isolated: the choice of interface, and an upgrade from 0.8.0 with notes.
+Usage: release_setup.py NEW-Setup.exe OLD-STAGE fresh-evidence"""
 
 from contextlib import closing
 from pathlib import Path
@@ -89,7 +89,7 @@ def upgrade(exe, old, evidence):
         after = words(h.database)
         assert after[0] == 6 and after[1:] == before[1:], "same notes and notebooks"
         assert words(h.database.with_name("notes.sqlite3.v5-backup")) == before, "the backup is the 0.8.0 library"
-    print("0.8.0 to 0.9.0: notes and notebooks are the same, and the v5 backup matches")
+    print("0.8.0 to this version: notes and notebooks are the same, and the v5 backup matches")
 
 
 if __name__ == "__main__":

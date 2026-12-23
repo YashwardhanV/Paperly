@@ -13,7 +13,7 @@ Get the latest version from [Releases](https://github.com/YashwardhanV/Paperly/r
 - **Setup** installs for your user only and does not ask for administrator rights.
 - **ZIP** runs from any folder once you extract all of it.
 
-Paperly is in **beta**, and the downloads are not signed yet, so Windows SmartScreen may warn you about an unknown publisher. You can check a download against `SHA256SUMS.txt` on the release page with `Get-FileHash`.
+The downloads are not signed yet, so Windows SmartScreen may warn you about an unknown publisher. You can check a download against `SHA256SUMS.txt` on the release page with `Get-FileHash`.
 
 > **Coming from 0.8.0?** Back up your library first. The first start upgrades it to a new format that 0.8.0 cannot open. Paperly keeps a verified copy of the old library beside it, ending in `.v5-backup`.
 
@@ -35,14 +35,14 @@ Press **Ctrl+/** in the app to see every keyboard shortcut.
 
 ## The new interface
 
-This beta has two interfaces. The new one, shown here, is chosen in Setup. The classic one is still the default when you use the ZIP or build Paperly yourself. To switch, close Paperly and set this in `%LOCALAPPDATA%\Paperly\writing.ini`:
+Paperly has two interfaces. The new one, shown here, is chosen in Setup. The classic one is still the default when you use the ZIP or build Paperly yourself. To switch, close Paperly and set this in `%LOCALAPPDATA%\Paperly\writing.ini`:
 
 ```ini
 [Editor]
 chrome=new
 ```
 
-Use `chrome=classic` to go back. The classic interface will be removed before 0.9.0 is final.
+Use `chrome=classic` to go back. The classic interface will be removed in a later version.
 
 ## Build it
 

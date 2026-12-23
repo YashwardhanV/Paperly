@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Build = 'out/ui-u7-gcc-release',
-    [string]$Output = 'out/0.9.0-beta.1-x64',
+    [string]$Output = 'out/1.0.0-x64',
     [string]$CMake = 'out/DevTools/cmake-4.4.4-windows-x86_64/bin/cmake.exe',
     [string]$Compiler = 'out/DevTools/Inno/ISCC.exe',
     [string]$SignCommand
@@ -15,7 +15,7 @@ foreach ($name in 'Paperly.exe','LICENSE','Install-Paperly.ps1','README.md','DEP
     if (!(Test-Path -LiteralPath (Join-Path $stage $name) -PathType Leaf)) { throw "Missing $name" }
 }
 $editor = Get-Item -LiteralPath (Join-Path $stage 'Paperly.exe')
-if ($editor.VersionInfo.ProductVersion -ne '0.9.0-beta.1') { throw 'Wrong editor version' }
+if ($editor.VersionInfo.ProductVersion -ne '1.0.0') { throw 'Wrong editor version' }
 $flags = @('/Qp',"/DStage=$stage","/O$root")
 if ($SignCommand) {
     $flags += '/DPublisherSigning',"/Spublisher=$SignCommand"

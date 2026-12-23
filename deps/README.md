@@ -1,4 +1,4 @@
-# Paperly 0.9.0 dependency inventory
+# Paperly 1.0.0 dependency inventory
 
 Paperly itself is under the MIT License. The components below keep their own licenses.
 

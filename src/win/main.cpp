@@ -188,6 +188,7 @@ public:
         hideTyping_ = saved.hideToolbar;
         autoformat_ = saved.autoformat;
         newPaper_ = saved.newPaper;
+        quickBook_ = saved.quickBook;
         welcomed_ = saved.welcomed;
         journal_ = saved.journal;
         autoBackup_ = saved.autoBackup;
@@ -661,7 +662,7 @@ private:
         if (!modern()) SetMenu(window_, bar_);
 
         title_ = control(L"STATIC", L"Inbox", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, titleId);
-        status_ = control(L"STATIC", L"", SS_LEFT, statusId);
+        status_ = control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, statusId);
         inbox_ = control(L"BUTTON", L"Library", BS_PUSHBUTTON | WS_TABSTOP, inboxCommand);
         quickButton_ = control(L"BUTTON", L"New", BS_PUSHBUTTON | WS_TABSTOP, quickCommand);
         done_ = control(L"BUTTON", L"Done", BS_PUSHBUTTON | WS_TABSTOP, doneCommand);
@@ -689,7 +690,7 @@ private:
         palette();
         enableEditing(quick_);
         errorActions(false);
-        status(quick_ ? L"New note · Inbox" : L"Opening Inbox…");
+        status(quick_ ? newStatus().c_str() : L"Opening Inbox…");
     }
 
     int dip(int value) const {
@@ -732,6 +733,7 @@ private:
         p.hideToolbar = hideTyping_;
         p.autoformat = autoformat_;
         p.newPaper = newPaper_;
+        p.quickBook = quickBook_;
         p.welcomed = welcomed_;
         p.journal = journal_;
         p.autoBackup = autoBackup_;
@@ -1050,9 +1052,13 @@ private:
         for (const auto& chip : codeChips_) InvalidateRect(chip.button, nullptr, FALSE);
         for (UINT id = firstMarker; id < firstMarker + 128; ++id)
             if (const auto marker = GetDlgItem(window_, static_cast<int>(id))) InvalidateRect(marker, nullptr, FALSE);
-        for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_})
+        for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_,
+                             &quickBookLook_, &pinLook_, &openLook_})
             if (button->handle()) InvalidateRect(button->handle(), nullptr, FALSE);
     }
+
+    // Quick Note has only Close: it is one sheet of paper, not a window to manage.
+    int firstCaption() const { return quick_ ? 2 : 0; }
 
     RECT captionButton(int index) const {
         RECT client{};
@@ -1092,7 +1098,7 @@ private:
             if (!IsZoomed(window_) && at.y >= 0 && at.y < frameThickness()) return HTTOP;
             if (at.y >= dip(titleBand)) return HTCLIENT;
             constexpr LRESULT codes[]{HTMINBUTTON, HTMAXBUTTON, HTCLOSE};
-            for (int i = 0; i < 3; ++i) {
+            for (int i = firstCaption(); i < 3; ++i) {
                 const auto box = captionButton(i);
                 if (PtInRect(&box, at)) return codes[i];
             }
@@ -1163,6 +1169,7 @@ private:
         case WM_TIMER:
             if (wParam == chromeTimer) {
                 KillTimer(window_, chromeTimer);
+                ensureQuickChrome();
                 if (toolbarOn_) ensureFormatBar();
                 return 0;
             }
@@ -1214,6 +1221,12 @@ private:
                 FillRect(dc, &dirty, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             }
             if (paint.rcPaint.top < dip(titleBand)) paintTitle(dc);
+            if (savedMark_.right > savedMark_.left && IntersectRect(&dirty, &savedMark_, &paint.rcPaint) &&
+                titleCanvas_.begin({savedMark_.right - savedMark_.left, savedMark_.bottom - savedMark_.top}, surface_.paper)) {
+                titleCanvas_.icon(Icon::check, 0, 0, savedMark_.right - savedMark_.left,
+                                  theme_.contrast() ? theme_[Token::ink] : theme_[Token::success]);
+                titleCanvas_.end(dc, {savedMark_.left, savedMark_.top});
+            }
             EndPaint(window_, &paint);
             if (!painted_) {
                 painted_ = true;
@@ -1229,11 +1242,14 @@ private:
             return reinterpret_cast<LRESULT>(paperBrush_ ? paperBrush_ : brush_);
         }
         case WM_CTLCOLORBTN:
-            return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lParam) == searchPill_.handle() || !paperBrush_ ?
+            return reinterpret_cast<LRESULT>(reinterpret_cast<HWND>(lParam) == searchPill_.handle() || !paperBrush_ ||
+                                             (lParam && (reinterpret_cast<HWND>(lParam) == quickBookLook_.handle() ||
+                                                         reinterpret_cast<HWND>(lParam) == pinLook_.handle())) ?
                                              brush_ : paperBrush_);
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lParam);
-            for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_})
+            for (auto* button : {&searchPill_, &overflow_, &formatLook_, &studyLook_, &doneLook_, &retryLook_, &copyLook_,
+                                 &quickBookLook_, &pinLook_, &openLook_})
                 if (button->draw(item, theme_, chromeFonts_)) return TRUE;
             if (slips_.draw(item, theme_, chromeFonts_)) return TRUE;
             if (item.CtlID >= firstMarker && item.CtlID < firstMarker + 128) {
@@ -1291,8 +1307,11 @@ private:
         c.icon(Icon::note, dip(16), (band - dip(16)) / 2, dip(16), active_ && !t.contrast() ? t[Token::accent] : ink);
         c.text(quick_ ? L"Quick Note" : L"Paperly", {dip(40), 0, dip(200), band}, chromeFonts_.strong, ink,
                DT_SINGLELINE | DT_VCENTER);
+        if (quick_ && quickBookLook_.handle() && !focus_)
+            c.text(L"\u2192", {dip(40) + quickTitleWidth(), 0, dip(200), band}, chromeFonts_.body, t[Token::inkSecondary],
+                   DT_SINGLELINE | DT_VCENTER);
         constexpr int codes[]{HTMINBUTTON, HTMAXBUTTON, HTCLOSE};
-        for (int i = 0; i < 3; ++i) {
+        for (int i = firstCaption(); i < 3; ++i) {
             const auto box = captionButton(i);
             const bool hot = captionHot_ == codes[i], down = captionDown_ == codes[i];
             const bool close = codes[i] == HTCLOSE;
@@ -1318,6 +1337,186 @@ private:
             } else c.icon(Icon::close, cx - dip(8), cy - dip(8), dip(16), glyph);
         }
         titleCanvas_.end(dc, {0, 0});
+    }
+
+    // Quick Note (U7): where the note goes and Keep on top in the title bar; Open in Paperly and Done below.
+    // They are made once the editor takes input, so they never delay the first key.
+    void ensureQuickChrome() {
+        if (quickBookLook_.handle() || !modern()) return;
+        quickBookLook_.create(window_, quickBookCommand, ButtonLook::quiet, L"Notebook");
+        pinLook_.create(window_, keepOnTopCommand, ButtonLook::icon, L"Keep on top", Icon::pin);
+        openLook_.create(window_, openInPaperly, ButtonLook::quiet, L"Open in Paperly", {}, L"Open in Paperly");
+        nameQuickBook();
+        if (quick_) layout();
+    }
+
+    int quickTitleWidth() const {
+        const auto dc = GetDC(window_);
+        const auto old = SelectObject(dc, chromeFonts_.strong);
+        SIZE size{};
+        GetTextExtentPoint32W(dc, L"Quick Note", 10, &size);
+        SelectObject(dc, old);
+        ReleaseDC(window_, dc);
+        return size.cx + dip(8);
+    }
+
+    void layoutQuick(int width, bool plain) {
+        const bool shown = quick_ && !focus_ && plain;
+        const auto show = [](const ChromeButton& button, bool value) {
+            if (button.handle()) ShowWindow(button.handle(), value ? SW_SHOWNA : SW_HIDE);
+        };
+        show(quickBookLook_, quick_ && !focus_);
+        show(pinLook_, quick_ && !focus_);
+        if (!shown) {
+            show(openLook_, false);
+            return;
+        }
+        const int top = statusArea_.top + dip(6), height = dip(30);
+        const int w = doneLook_.preferredWidth(chromeFonts_);
+        int x = std::max<int>(statusArea_.right, width - dip(16)) - w;
+        MoveWindow(done_, x, top, w, height, TRUE);
+        if (quickBookLook_.handle()) {
+            const int pin = width - dip(captionWidth) - dip(36);
+            MoveWindow(pinLook_.handle(), pin, dip(7), dip(30), dip(30), TRUE);
+            const int left = dip(40) + quickTitleWidth() + dip(18);
+            MoveWindow(quickBookLook_.handle(), left, dip(7), std::clamp(pin - dip(8) - left, 0, quickBookLook_.preferredWidth(chromeFonts_)),
+                       height, TRUE);
+            // A narrow window keeps what was saved in sight; the command is in the menu too.
+            const int open = openLook_.preferredWidth(chromeFonts_);
+            const bool room = x - dip(6) - open >= statusArea_.left + dip(150);
+            show(openLook_, room);
+            if (room) MoveWindow(openLook_.handle(), x -= dip(6) + open, top, open, height, TRUE);
+        }
+        statusArea_.right = std::max<int>(statusArea_.left, x - dip(8));
+    }
+
+    void placeStatus() const {
+        wchar_t current[16]{};
+        GetWindowTextW(status_, current, 16);
+        const auto before = savedMark_;
+        const bool saved = quick_ && modern() && std::wstring_view(current).starts_with(L"Saved");
+        // The line of text sits at the top of its control, level with the buttons' own.
+        const int down = quick_ ? dip(12) : 0, mark = saved ? dip(22) : 0;
+        MoveWindow(status_, statusArea_.left + mark, statusArea_.top + down,
+                   std::max(0, static_cast<int>(statusArea_.right - statusArea_.left) - mark),
+                   std::max(0, static_cast<int>(statusArea_.bottom - statusArea_.top) - down), TRUE);
+        savedMark_ = saved ? RECT{statusArea_.left, statusArea_.top + dip(13), statusArea_.left + dip(16), statusArea_.top + dip(29)} : RECT{};
+        if (!EqualRect(&before, &savedMark_)) {
+            InvalidateRect(window_, &before, TRUE);
+            InvalidateRect(window_, &savedMark_, TRUE);
+        }
+    }
+
+    const std::vector<Notebook>& quickBooks() const { return panels_.page.books.empty() ? quickBooks_ : panels_.page.books; }
+    const Notebook* quickBook(NoteId id) const {
+        const auto& books = quickBooks();
+        const auto found = std::ranges::find(books, id, &Notebook::id);
+        return found == books.end() ? nullptr : &*found;
+    }
+    std::wstring bookName(NoteId id) const {
+        const auto* book = quickBook(id);
+        return id == 1 || !book ? std::wstring(L"Inbox") : fromUtf8(book->title);
+    }
+    std::wstring newStatus() const { return L"New note \u00B7 " + (quick_ ? bookName(note_.notebook) : std::wstring(L"Inbox")); }
+
+    void nameQuickBook() {
+        if (!quickBookLook_.handle()) return;
+        const auto name = bookName(note_.notebook);
+        quickBookLook_.label(name + L"  \u25BE");
+        nameControl(quickBookLook_.handle(), (L"Notebook: " + name).c_str());
+    }
+
+    // A blank Quick Note starts in the notebook Settings chose, while that exists.
+    void startQuickBook() {
+        const auto* book = quickBook(quickBook_);
+        if (book && !note_.id) {
+            note_.notebook = book->id;
+            defaults_ = book->defaults;
+        }
+    }
+
+    void placedQuick() {
+        nameQuickBook();
+        layout();
+        if (note_.id && !session_.dirty()) status(savedStatus().c_str());
+        else if (!session_.dirty()) status(newStatus().c_str());
+    }
+
+    // The notebook chosen from a menu below button, or 0.
+    NoteId pickBook(HWND button, NoteId current) {
+        const auto menu = CreatePopupMenu();
+        std::vector<NoteId> ids;
+        for (const auto& book : quickBooks()) {
+            ids.push_back(book.id);
+            std::wstring label;
+            for (const auto c : bookName(book.id)) label.append(c == L'&' ? 2 : 1, c);
+            AppendMenuW(menu, MF_STRING | (book.id == current ? MF_CHECKED : 0u), ids.size(), label.c_str());
+        }
+        RECT bounds{};
+        GetWindowRect(button, &bounds);
+        const auto chosen = static_cast<std::size_t>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, bounds.left, bounds.bottom,
+                                                                    0, window_, nullptr));
+        DestroyMenu(menu);
+        return chosen && chosen <= ids.size() ? ids[chosen - 1] : 0;
+    }
+
+    void chooseQuickBook() {
+        ensureQuickChrome();
+        const auto chosen = pickBook(quickBookLook_.handle(), note_.notebook);
+        SetFocus(editor_);
+        const auto* book = chosen ? quickBook(chosen) : nullptr;
+        if (!book || chosen == note_.notebook) return;
+        if (lastError_) return status(L"Save this note first, then choose its notebook.");
+        if (!note_.id && !failedSave_) {
+            // Nothing is stored yet: the first save goes to the new place.
+            note_.notebook = chosen;
+            defaults_ = book->defaults;
+            if (!appearance_) palette();
+            placedQuick();
+            return;
+        }
+        if (!organizeReady()) return;
+        change_ = {Mutation::move, chosen};
+        storingLook_ = true;  // Typing waits for the move.
+        request(Action::organize);
+    }
+
+    void keepOnTop(bool on) {
+        if (onTop_ == on) return;
+        onTop_ = on;
+        // The normal place first: Windows can ignore HWND_TOPMOST for a window that never had one.
+        constexpr UINT still = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        SetWindowPos(window_, HWND_NOTOPMOST, 0, 0, 0, 0, still);
+        if (on) SetWindowPos(window_, HWND_TOPMOST, 0, 0, 0, 0, still);
+        if (!pinLook_.handle()) return;
+        pinLook_.on(on);
+        announce(pinLook_.handle(), on ? L"Kept on top" : L"No longer kept on top");
+    }
+
+    void openLibraryHere() {
+        if (!quick_ || session_.pending() != Action::none) return;
+        if (lastError_) return status(L"Save this note first, then open it in Paperly.");
+        openAfter_ = normalRequested_ = true;
+        request(Action::finish);
+    }
+
+    // Quick Note opened on its own becomes the library window: it takes that window's size and place.
+    void normalWindow() {
+        if (!modern() || !initialQuick_) return;
+        saveWindow();
+        initialQuick_ = false;
+        int show = SW_SHOWNORMAL;
+        RECT now{};
+        GetWindowRect(window_, &now);
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto& area = monitor.rcWork;
+        const int width = std::min<int>(dip(1050), area.right - area.left), height = std::min<int>(dip(565), area.bottom - area.top);
+        SetWindowPos(window_, nullptr, std::clamp<int>(now.left, area.left, area.right - width),
+                     std::clamp<int>(now.top, area.top, area.bottom - height), width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        restoreWindow(show);
+        if (show == SW_SHOWMAXIMIZED) ShowWindow(window_, show);
     }
 
     void layoutModern() {
@@ -1370,12 +1569,6 @@ private:
         MoveWindow(overflow_.handle(), x, headTop, dip(30), buttonHeight, TRUE);
         x -= dip(6);
         visible(done_, !focus_ && quick_);
-        if (quick_) {
-            const int w = doneLook_.preferredWidth(chromeFonts_);
-            x -= w;
-            MoveWindow(done_, x, headTop, w, buttonHeight, TRUE);
-            x -= dip(6);
-        }
         const bool studyVisible = !quick_ && column >= dip(405);
         visible(studyButton_, !focus_ && studyVisible);
         if (studyVisible) {
@@ -1419,7 +1612,9 @@ private:
         MoveWindow(editor_, margin, top, std::max(0, right - margin), std::max(0, footer - top - dip(4) - strip), TRUE);
         if (backlinks) backlinks_.place(margin, footer - strip, std::max(0, right - margin));
         else backlinks_.hide();
-        MoveWindow(status_, margin, footer, std::max(0, right - margin), dip(42), TRUE);
+        statusArea_ = {margin, footer, std::max(margin, right), footer + dip(42)};
+        layoutQuick(width, plain);
+        placeStatus();
         toast_.place({left, band, columnRight, footer});
         if (settingsOpen_) settings_.place(left, coverTop, width - left, height - coverTop);
         if (reviewOpen_) review_.place(left, coverTop, width - left, height - coverTop);
@@ -1538,6 +1733,13 @@ private:
         }
         if (id == keyboardCommand) {
             if (!Sheet::current()) keyboardSheet(sheetEnv(), quick_, quickKeys());
+            return true;
+        }
+        if (id == quickBookCommand || id == keepOnTopCommand || id == openInPaperly || (id == inboxCommand && quick_)) {
+            if (!quick_) return true;
+            if (id == quickBookCommand) chooseQuickBook();
+            else if (id == keepOnTopCommand) keepOnTop(!onTop_);
+            else openLibraryHere();
             return true;
         }
         if (id == reviewCommand) {
@@ -2094,6 +2296,13 @@ private:
         SendMessageW(editor_, EM_SCROLLCARET, 0, 0);
     }
 
+    void keepQuickBook(NoteId book) {
+        if (book == 1) book = 0;
+        if (quickBook_ == book) return;
+        quickBook_ = book;
+        savePreferences();
+    }
+
     void keepJournal(NoteId book) {
         if (journal_ == book) return;
         journal_ = book;
@@ -2197,6 +2406,7 @@ private:
                 state.newPaper = newPaper_;
                 const auto* journal = journalBook();
                 state.journal = !journal ? L"Journal" : journal->id == 1 ? L"Inbox" : fromUtf8(journal->title);
+                state.quickBook = bookName(quickBook_ ? quickBook_ : 1);
                 state.library = preferences_.parent_path().wstring();
                 state.autoBackup = autoBackup_;
                 state.usualFolder = backupFolder_.empty();
@@ -2212,6 +2422,9 @@ private:
             [this] { ShellExecuteW(window_, L"explore", preferences_.parent_path().c_str(), nullptr, nullptr, SW_SHOWNORMAL); },
             [this] { closeSettings(); },
             [this](HWND button) { chooseJournal(button); },
+            [this](HWND button) {
+                if (const auto book = pickBook(button, quickBook(quickBook_) ? quickBook_ : 1)) keepQuickBook(book);
+            },
             [this](int id) { backupSetting(id); }});
     }
 
@@ -3110,6 +3323,7 @@ private:
         const auto book = result.change.notebook;
         const auto undone = std::exchange(undoing_, Organized{});
         if (undone.journal) keepJournal(book);
+        if (undone.quickBook) keepQuickBook(book);
         trace_.mark("NotebookRestored");
         if (undone.reopen) {
             panels_.selectBook(book);
@@ -3132,6 +3346,7 @@ private:
         GetWindowTextW(status_, current, 256);
         if (wcscmp(current, value) == 0) return;
         SetWindowTextW(status_, value);
+        if (quick_ && modern()) placeStatus();
         if (chrome_ != ChromeStyle::modern) NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, status_, OBJID_CLIENT, CHILDID_SELF);
         else if (spoken) announce(status_, value, errorButtons_ ? Urgency::important : Urgency::polite);
     }
@@ -3141,13 +3356,13 @@ private:
     enum class Saving { unsaved, saving, saved };
     void saveState(Saving state) {
         if (!modern()) {
-            status(state == Saving::unsaved ? L"Unsaved changes" : state == Saving::saving ? L"Saving\u2026" : savedStatus());
+            status(state == Saving::unsaved ? L"Unsaved changes" : state == Saving::saving ? L"Saving\u2026" : savedStatus().c_str());
             return;
         }
         if (state == Saving::saved) {
             KillTimer(window_, quietTimer);
             quietArmed_ = false;
-            status(L"Saved", false);
+            status(savedStatus().c_str(), false);
             return;
         }
         if (!quietArmed_) quietArmed_ = SetTimer(window_, quietTimer, quietDelay, nullptr) != 0;
@@ -4549,11 +4764,26 @@ private:
                 startToday();
                 return;
             }
+            if (quick_) {
+                // The title bar's picker moved the open note.
+                note_.notebook = result.change.notebook;
+                defaults_ = result.defaults;
+                if (!appearance_) palette();
+                ready(false);
+                placedQuick();
+                storingLook_ = false;
+                replayTyping();
+                break;
+            }
             organizeToast(result);
             // Ids can come back for a new notebook, so a removed one is forgotten.
             if ((done == Mutation::remove || done == Mutation::discard) && change_.notebook == journal_) {
                 keepJournal(0);
                 if (organized_) organized_->journal = true;
+            }
+            if ((done == Mutation::remove || done == Mutation::discard) && change_.notebook == quickBook_) {
+                keepQuickBook(0);
+                if (organized_) organized_->quickBook = true;
             }
             if (done == Mutation::restoreBook && notebookRestored(result)) return;
             if (targeted || done == Mutation::pin || done == Mutation::unpin) {
@@ -4598,9 +4828,12 @@ private:
             status(note_.notebook == 1 ? L"Inbox writing defaults saved." : L"Notebook writing defaults saved.");
             break;
         case Operation::initialize:
-            inboxDefaults_ = defaults_ = result.defaults;
+            inboxDefaults_ = defaults_ = result.inboxDefaults;
+            quickBooks_ = std::move(result.books);
+            if (modern() && quick_) startQuickBook();
             if (!appearance_ && surface_.appearance != defaults_) palette();
-            if (!session_.dirty()) status(L"New note · Inbox");
+            if (!session_.dirty()) status(newStatus().c_str());
+            if (quick_) nameQuickBook(), layout();
             break;
         case Operation::load:
             if (destination_ && !destination_->block && result.note && result.note->id != note_.id && !quick_)
@@ -4728,8 +4961,8 @@ private:
         }
     }
 
-    const wchar_t* savedStatus() const {
-        if (modern()) return L"Saved";
+    std::wstring savedStatus() const {
+        if (modern()) return quick_ ? L"Saved to " + bookName(note_.notebook) : std::wstring(L"Saved");
         return note_.notebook == 1 ? L"Saved to Inbox" : L"Saved to notebook";
     }
 
@@ -4779,7 +5012,8 @@ private:
             queueCode(true);
             refreshLinks();
         }
-        status(note ? savedStatus() : L"New note · Inbox");
+        status((note ? savedStatus() : newStatus()).c_str());
+        if (quick_) nameQuickBook();
     }
 
     void activate(Launch launch) {
@@ -4871,7 +5105,14 @@ private:
             panels_.studying = panels_.drawer = false;
             quick_ = true;
             backup_.stop();  // It starts over once Quick Note is done.
+            const auto* place = modern() ? quickBook(quickBook_) : nullptr;
+            if (place) defaults_ = place->defaults;
             replace(std::nullopt);
+            if (place) {
+                note_.notebook = place->id;
+                nameQuickBook();
+                status(newStatus().c_str());
+            }
             setMode();
             ready(true);
             if (!waitingInput_.empty()) {
@@ -4885,19 +5126,23 @@ private:
             return;
         }
         if (action == Action::finish) {
+            const NoteId stay = std::exchange(openAfter_, false) ? note_.id : 0;
+            keepOnTop(false);
             quick_ = false;
             normalRequested_ = false;
+            if (!returnToNormal_) normalWindow();
             setMode();
             if (returnToNormal_) {
                 defaults_ = previousDefaults_;
                 replace(previousNote_);
-                ready(false);
+                if (stay) load(stay);
+                else ready(false);
                 panels_.refresh();
-                if (previousForeground_ && previousForeground_ != window_ && IsWindow(previousForeground_)) {
+                if (!stay && previousForeground_ && previousForeground_ != window_ && IsWindow(previousForeground_)) {
                     SetForegroundWindow(previousForeground_);
                 }
             } else {
-                load(0);
+                load(stay);
             }
             returnToNormal_ = false;
             previousNote_.reset();
@@ -4935,6 +5180,7 @@ private:
         case Action::organize:
             work.operation = Operation::organize;
             work.change = change_;
+            if (quick_) storingLook_ = true;  // Typing waits while the note moves.
             if (aimed) work.note.id = aimed;
             break;
         case Action::defaults:
@@ -6204,6 +6450,7 @@ private:
         LibraryChange change{};
         NoteId reopen{};  // The open note that went to Trash with its notebook.
         bool journal{};   // The notebook was Today's.
+        bool quickBook{};  // Quick Note opened in it.
     };
     ChromeFonts chromeFonts_;
     Banner banner_;
@@ -6284,6 +6531,13 @@ private:
     std::function<void()> checkpointEdit_;
     TextRange checkpointRange_{};
     bool welcomed_{};
+    NoteId quickBook_{};                  // Where Quick Note opens; 0 is Inbox.
+    std::vector<Notebook> quickBooks_;    // The notebooks, while the library has not been opened.
+    ChromeButton quickBookLook_, pinLook_, openLook_;
+    RECT statusArea_{};
+    bool onTop_{};
+    bool openAfter_{};                    // Open in Paperly: the library shows this note next.
+    mutable RECT savedMark_{};                    // The green check left of "Saved to ...".
     int newPaper_{-1}, shortcut_{};
     // U6 Today: its notebook (0: one named Journal), whether that notebook is being created, and
     // the note to open with the caret at the end.

@@ -28,6 +28,19 @@ def library(h):
 def journey(h, results):
     seed_study(h)
     modern(h)
+    # Quick Note opens in the notebook that is removed below.
+    book = next(row[0] for row in library(h)[0] if row[1] == "Java Notes")
+    (h.library / "writing.ini").write_text(f"[Editor]\nchrome=new\nwelcomed=1\nquickBook={book}\n", encoding="utf-16")
+
+    def quick_book(expected):
+        def kept():
+            try:
+                lines = (h.library / "writing.ini").read_text(encoding="utf-16").splitlines()
+            except PermissionError:  # Paperly is writing it.
+                return False
+            return f"quickBook={expected}" in lines
+        until(kept, f"Quick Note opens in {expected}")
+
     app = h.launch()
     frame = h.frame(app)
     state(frame, "Saved")
@@ -96,8 +109,10 @@ def journey(h, results):
     accept(sheet("Remove notebook"), IDYES)
     told("Removed \u201cJava Notes\u201d")
     assert len(library(h)[0]) == len(start[0]) - 1
+    quick_book(0)
     click_undo("Removed \u201cJava Notes\u201d")
     put_back("the notebook and its order are back")
+    quick_book(book)
 
     # 4. A notebook whose notes went to Trash: the open one is opened again.
     place("Java Notes")

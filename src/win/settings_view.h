@@ -28,6 +28,7 @@ constexpr int settingsMotionBase = 550;   // Follow Windows, Full, Reduced, Off
 constexpr int settingsBackup = 560, settingsOpenFolder = 561, settingsRestore = 562, settingsLocation = 563;
 constexpr int settingsAutoBackup = 564, settingsBackupFolder = 565, settingsChangeFolder = 566, settingsOpenBackups = 567,
               settingsUsualFolder = 568, settingsBackupStatus = 569;
+constexpr int settingsQuickBook = 536;    // Opens a menu of notebooks for Quick Note
 constexpr int settingsKeyboard = 535;     // Opens the keyboard sheet
 constexpr int settingsSectionBase = 570;  // The section list on the left
 constexpr int settingsContentId = 590;
@@ -40,6 +41,7 @@ struct SettingsState {
     int motion{};
     int newPaper{-1};
     std::wstring journal;  // The notebook Today uses
+    std::wstring quickBook;  // The notebook Quick Note opens in
     std::wstring library;  // The data folder
     bool autoBackup{}, usualFolder{true};
     std::wstring backups;       // Where the daily copies go
@@ -56,6 +58,7 @@ public:
         std::function<void()> openFolder;
         std::function<void()> close;
         std::function<void(HWND button)> chooseJournal;
+        std::function<void(HWND button)> chooseQuickBook;
         std::function<void(int)> backups;      // A settings…Backup… button: the switch and the folder
     };
 

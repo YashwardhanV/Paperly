@@ -23,6 +23,7 @@ public:
     std::vector<NoteLink> inbox(unsigned offset, bool trashed = false);
     Note save(const Note& snapshot, const std::string& batch, CommitTiming* timing = nullptr);
     Appearance defaults(NoteId notebook = 1);
+    std::vector<Notebook> notebooks();  // In their listed order, Inbox first.
     void setDefaults(NoteId notebook, const Appearance& value);
     // inverse, when given, is what undoes a move or the removal of a notebook (U7); others leave it empty.
     NoteId organize(NoteId note, const LibraryChange& change, std::optional<LibraryChange>* inverse = nullptr);

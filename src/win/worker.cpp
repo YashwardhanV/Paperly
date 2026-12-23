@@ -107,7 +107,10 @@ void Worker::run(HWND window, const std::wstring& profile) {
                 result.change.notebook = store->organize(request.note.id, request.change, &result.inverse);
                 result.defaults = store->defaults(result.change.notebook);
                 break;
-            case Operation::initialize: result.defaults = store->defaults(); break;
+            case Operation::initialize:
+                result.inboxDefaults = store->defaults();
+                result.books = store->notebooks();
+                break;
             case Operation::defaults:
                 result.defaults = request.note.appearance.value();
                 store->setDefaults(request.note.notebook, result.defaults);

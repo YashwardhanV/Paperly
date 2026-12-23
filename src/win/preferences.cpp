@@ -64,6 +64,7 @@ Preferences Preferences::load(const std::filesystem::path& ini) {
     p.newPaper = paper >= 0 && paper <= 2 ? paper : -1;
     p.shortcut = std::clamp(read(ini, L"shortcut", 0), 0, 2);
     p.journal = readLong(ini, L"journal");
+    p.quickBook = readLong(ini, L"quickBook");
     p.autoBackup = read(ini, L"autoBackup", 1) != 0;
     std::wstring folder(32768, L'\0');
     folder.resize(GetPrivateProfileStringW(L"Editor", L"backupFolder", L"", folder.data(), static_cast<DWORD>(folder.size()), ini.c_str()));
@@ -84,6 +85,7 @@ void Preferences::save(const std::filesystem::path& ini) const {
     write(ini, L"welcomed", welcomed);
     write(ini, L"newPaper", newPaper);
     write(ini, L"shortcut", shortcut);
+    WritePrivateProfileStringW(L"Editor", L"quickBook", std::to_wstring(quickBook).c_str(), ini.c_str());
     WritePrivateProfileStringW(L"Editor", L"journal", std::to_wstring(journal).c_str(), ini.c_str());
     write(ini, L"autoBackup", autoBackup);
     WritePrivateProfileStringW(L"Editor", L"backupFolder", escaped(backupFolder).c_str(), ini.c_str());

@@ -400,6 +400,8 @@ void counts(sqlite3* db, Page& page) {
 }
 }
 
+std::vector<Notebook> Store::notebooks() { return paperly::notebooks(db_); }
+
 NoteId Store::organize(NoteId note, const LibraryChange& change, std::optional<LibraryChange>* inverse) {
     sql::Transaction transaction(db_);
     std::optional<LibraryChange> back;

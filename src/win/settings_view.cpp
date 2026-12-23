@@ -154,8 +154,10 @@ void SettingsView::build() {
     for (int i = 0; i < 3; ++i)
         control(button(settingsHotkeyBase + i, ButtonLook::segment, (std::wstring(L"Quick Note shortcut: ") + keys[i]).c_str(),
                        keys[i]).handle(), 2);
-    text(L"Quick Notes are saved to Inbox. When another program already uses Ctrl+Alt+N, Paperly takes "
-         L"Ctrl+Alt+Shift+N instead.", Kind::note, 2);
+    text(L"When another program already uses Ctrl+Alt+N, Paperly takes Ctrl+Alt+Shift+N instead.", Kind::note, 2);
+    text(L"Notebook for Quick Note", Kind::label, 2);
+    text(L"New Quick Notes go here. The title bar of a Quick Note can choose another one.", Kind::note, 2);
+    control(button(settingsQuickBook, ButtonLook::secondary, L"Notebook for Quick Note", L"Inbox").handle(), 2);
     // Motion.
     text(L"Motion", Kind::heading, 3);
     constexpr const wchar_t* motions[]{L"Follow Windows", L"Full", L"Reduced", L"Off"};
@@ -397,6 +399,7 @@ void SettingsView::arrange() {
     segmentRow(3, std::min<int>(width - d(140), d(400)), true);
     y += d(4);
     note();
+    choiceRow();
     // Motion.
     heading(3);
     segmentRow(4, std::min<int>(width, d(460)), false);
@@ -516,6 +519,10 @@ void SettingsView::refresh() {
         else if (id == settingsWrap) b->on(state_.wrap);
         else if (id == settingsAutoBackup) b->on(state_.autoBackup);
         else if (id == settingsUsualFolder) EnableWindow(b->handle(), !state_.usualFolder);
+        else if (id == settingsQuickBook) {
+            b->label(state_.quickBook);
+            nameControl(b->handle(), (L"Notebook for Quick Note: " + state_.quickBook).c_str());
+        }
         else if (id == settingsJournal) {
             b->label(state_.journal);
             nameControl(b->handle(), (L"Notebook for Today: " + state_.journal).c_str());
@@ -580,6 +587,10 @@ void SettingsView::command(int id) {
         if (id == settingsUsualFolder && focused) SetFocus(GetDlgItem(page_, settingsChangeFolder));
         return;
     }
+    case settingsQuickBook:
+        if (host_.chooseQuickBook) host_.chooseQuickBook(GetDlgItem(page_, settingsQuickBook));
+        refresh();
+        return;
     case settingsKeyboard: host_.command(keyboardCommand); break;
     case settingsJournal:
         if (host_.chooseJournal) host_.chooseJournal(GetDlgItem(page_, settingsJournal));

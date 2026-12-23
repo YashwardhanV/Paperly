@@ -98,6 +98,7 @@ def main():
             run(sys.executable, ROOT / "tests/ui_empty.py", exe, evidence / "ui-empty")
             run(sys.executable, ROOT / "tests/ui_welcome.py", exe, evidence / "ui-welcome")
             run(sys.executable, ROOT / "tests/ui_keys.py", exe, evidence / "ui-keys")
+            run(sys.executable, ROOT / "tests/ui_quick.py", exe, evidence / "ui-quick")
             if config == "Release":
                 run(sys.executable, ROOT / "tests/ui_backup.py", exe, evidence / "ui-backup-speed", "benchmark")
             run(sys.executable, ROOT / "tests/ui_sheets.py", exe, evidence / "ui-sheets", "journey", "screens")

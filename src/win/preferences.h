@@ -21,6 +21,7 @@ struct Preferences {
     int newPaper{-1};      // New notebooks: -1 copies Inbox; 0 Notebook, 1 Clean, 2 Study
     int shortcut{};        // Quick Note from anywhere: 0 Ctrl+Alt+N, 1 Ctrl+Alt+Shift+N, 2 off
 
+    std::int64_t quickBook{};  // The notebook Quick Note opens in; 0 is Inbox
     std::int64_t journal{};  // Today's notebook id; 0 finds or creates one named Journal
 
     bool autoBackup{true};       // A copy of the library once a day

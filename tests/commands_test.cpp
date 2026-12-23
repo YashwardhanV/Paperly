@@ -331,7 +331,9 @@ void checkPalette() {
         require(!found.empty() && found.front() == &command, "palette finds " + narrow(title) + " first");
         ++listed;
     }
-    require(matchCommands(L"", normal).size() + 1 == listed, "empty query lists every normal command");
+    const auto quickCount = static_cast<std::size_t>(std::ranges::count_if(commandTable(), [](const CommandInfo& c) { return (c.flags & quickOnly) != 0; }));
+    require(quickCount == 4, "Done and the three U7 commands are for Quick Note only");
+    require(matchCommands(L"", normal).size() + quickCount == listed, "empty query lists every normal command");
     require(!matchCommands(L"zoom", normal).empty() && matchCommands(L"zoom", normal).front()->id == zoomIn, "word prefix");
     // "night" is a keyword of Theme: dark and, since U3, a title word of Paper: Night, which ranks first.
     const auto night = matchCommands(L"night", normal);

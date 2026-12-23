@@ -37,6 +37,7 @@ struct Completion {
     std::optional<Work> retry;
     CommitTiming commit;
     Appearance defaults, inboxDefaults;
+    std::vector<Notebook> books{};  // initialize: what Quick Note can file into.
     LibraryChange change{};
     std::optional<LibraryChange> inverse{};  // organize: what undoes it, when it can be undone.
 };

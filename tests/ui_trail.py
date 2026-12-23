@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 
 from capture import EDITOR, STATUS, Harness, get_item, logical, post, send, state, text, until
-from ui_chrome import (VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, command, marks, modern, modifiers, press, press_held,
+from ui_chrome import (VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, command, marks, modern, modifiers, press, press_held, problem,
                        seed_study)
 from ui_editor import EM_SETSEL, popup, save, save_png, scale, type_text, typed, window_visible
 from ui_library import find_child, focus, size
@@ -226,7 +226,7 @@ def edges(h, results):
     with closing(sqlite3.connect(h.database, isolation_level=None)) as db:
         db.execute("BEGIN IMMEDIATE")
         command(frame, BACK)
-        until(lambda: text(get_item(frame, STATUS)).startswith("Inbox is busy"), "the failure is said", 30)
+        until(lambda: "The library is busy" in problem(frame), "the failure is said", 30)
         db.execute("ROLLBACK")
     assert logical(text(editor)).startswith("Kept Cell structure")
     command(frame, 204)

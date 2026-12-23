@@ -26,7 +26,7 @@ from capture import (EDITOR, STATUS, WM_CHAR, WM_COMMAND, WM_KEYDOWN, Harness, d
                      report_latency, send, state, text, until)
 from library_ui import focus, set_text
 from ui_chrome import (LIBRARY_NOTES, LIBRARY_SIDEBAR, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_RIGHT, accessible, command, marks,
-                       modern, press, row_text, rows, seed_study, selected)
+                       modern, press, problem, row_text, rows, seed_study, selected)
 from ui_editor import grab, save_png
 from ui_library import choose_place, private_bytes
 from ui_sheets import FIELD, dialogs, find_child, get_long, gone, sheet, shown, size, tap
@@ -324,7 +324,7 @@ def failures(h, results):
         lock.execute("BEGIN IMMEDIATE")
         send(editor, WM_CHAR, ord("Z"), 1)
         command(frame, REVIEW)
-        until(lambda: shown(get_item(frame, 204)), "Retry in sight", 20)
+        until(lambda: "The library is busy" in problem(frame), "Retry in sight", 20)
         assert shown(editor) and not shown(review), "Review hides the page with the error"
         assert "Z" in text(editor), "text lost"
         lock.execute("ROLLBACK")

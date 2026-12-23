@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from capture import EDITOR, STATUS, Harness, find_window, get_item, logical, post, send, state, text, until
-from ui_chrome import INBOX, VK_DOWN, VK_ESCAPE, VK_UP, accessible, command, marks, modern, press, press_held, seed_study
+from ui_chrome import INBOX, VK_DOWN, VK_ESCAPE, VK_UP, accessible, command, marks, modern, press, press_held, problem, seed_study
 from ui_editor import EM_GETSEL, EM_SETSEL, grab, save, save_png, type_text, window_long, window_rect_of, window_visible
 from ui_library import find_child, focus, size
 from ui_study import list_rows
@@ -186,7 +186,7 @@ def edges(h, results):
     with closing(sqlite3.connect(h.database, isolation_level=None)) as db:
         db.execute("BEGIN IMMEDIATE")
         post(get_item(page, RESTORE), BM_CLICK, 0, 0)
-        until(lambda: "busy" in text(get_item(frame, STATUS)), "refused", 12)
+        until(lambda: "busy" in problem(frame), "refused", 12)
         db.execute("ROLLBACK")
     assert not window_visible(page) and logical(text(editor)) == "\n".join(NOW)
     command(frame, RETRY)

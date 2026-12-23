@@ -16,6 +16,7 @@
 #include "palette.h"
 #include "reader.h"
 #include "toast.h"
+#include "banner.h"
 #include "ui.h"
 #include "uia.h"
 #include "bubble.h"
@@ -1033,6 +1034,7 @@ private:
         versions_.restyle();
         findBar_.restyle();
         toast_.restyle();
+        banner_.restyle();
         formatBar_.restyle();
         bubble_.restyle();
         slash_.restyle();
@@ -1384,7 +1386,7 @@ private:
         }
         visible(title_, !focus_ && !compact && !(toolbar && quick_));
         MoveWindow(title_, margin, band + dip(6), std::max(0, x - margin - dip(8)), dip(32), TRUE);
-        ShowWindow(status_, !overlay && (!focus_ || errorButtons_) ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(status_, !overlay && !focus_ ? SW_SHOWNA : SW_HIDE);
         int headerBottom = band + dip(focus_ ? 4 : 44);
         if (formatBar_.created()) {
             if (!toolbar) formatBar_.place(0, 0, 0, 0, false);
@@ -1398,27 +1400,28 @@ private:
             revisionBar_.place(left, band, column);
         }
         if (findBar_.visible()) findBar_.place(left, headerBottom, column);
-        const int top = headerBottom + findBar_.height();
-        const int footer = height - dockHeight - dip(focus_ && !errorButtons_ ? 4 : errorButtons_ && compact ? 84 : 44);
+        // A problem is said above the paper, or above the page that covers it (U7).
+        const int bannerWidth = (overlay ? width - left : column) - 2 * dip(12);
+        const int bannerSpace = banner_.visible() ? banner_.height(bannerWidth) + dip(8) : 0;
+        const int coverTop = band + (overlay && bannerSpace ? bannerSpace + dip(8) : 0);
+        const int top = headerBottom + findBar_.height() + (overlay ? 0 : bannerSpace);
+        const int footer = height - dockHeight - dip(focus_ ? 4 : 44);
         // Rich Edit has no room after its last line, so what links here sits right under the page.
         const bool backlinks = backlinks_.any() && normal && plain && footer - top > dip(200);
         const int strip = backlinks ? dip(backlinksHeight) : 0;
         MoveWindow(editor_, margin, top, std::max(0, right - margin), std::max(0, footer - top - dip(4) - strip), TRUE);
         if (backlinks) backlinks_.place(margin, footer - strip, std::max(0, right - margin));
         else backlinks_.hide();
-        const int errorSpace = errorButtons_ && !compact ? dip(182) : 0;
-        MoveWindow(status_, margin, footer, std::max(0, right - margin - errorSpace), dip(42), TRUE);
-        const int retryWidth = retryLook_.preferredWidth(chromeFonts_), copyWidth = copyLook_.preferredWidth(chromeFonts_);
-        MoveWindow(copyFile_, right - copyWidth, height - dip(40), copyWidth, buttonHeight, TRUE);
-        MoveWindow(retry_, right - copyWidth - dip(6) - retryWidth, height - dip(40), retryWidth, buttonHeight, TRUE);
+        MoveWindow(status_, margin, footer, std::max(0, right - margin), dip(42), TRUE);
         toast_.place({left, band, columnRight, footer});
-        if (settingsOpen_) settings_.place(left, band, width - left, height - band);
-        if (reviewOpen_) review_.place(left, band, width - left, height - band);
-        if (sortOpen_ && !sortWaiting_) sort_.place(left, band, width - left, height - band);
-        if (versionsOpen_) versions_.place(left, band, width - left, height - band);
+        if (settingsOpen_) settings_.place(left, coverTop, width - left, height - coverTop);
+        if (reviewOpen_) review_.place(left, coverTop, width - left, height - coverTop);
+        if (sortOpen_ && !sortWaiting_) sort_.place(left, coverTop, width - left, height - coverTop);
+        if (versionsOpen_) versions_.place(left, coverTop, width - left, height - coverTop);
         if (dock) study_.place(left, height - dockHeight, width - left, dockHeight, true);
-        else if (panels_.right) study_.place(columnRight, band, width - columnRight, height - band, false);
+        else if (panels_.right) study_.place(columnRight, coverTop, width - columnRight, height - coverTop, false);
         else study_.hide();
+        if (bannerSpace) banner_.place(left + dip(12), overlay ? band + dip(8) : top - bannerSpace, bannerWidth);
         if (revision_) coverAnswers();
         updateMargin();
         queueCode(true);
@@ -1443,6 +1446,10 @@ private:
         if (revision_ && revisionKey(message)) return true;
         if (study_.keyboard(message)) return true;
         if (message.message != WM_KEYDOWN) return false;
+        if (banner_.hasFocus() && message.wParam == VK_ESCAPE) {
+            SetFocus(window_);
+            return true;
+        }
         if (backlinks_.hasFocus()) {
             if (message.wParam == VK_ESCAPE) {
                 SetFocus(editor_);
@@ -1745,6 +1752,7 @@ private:
             areas.push_back(library_.list());
         }
         if (formatBar_.created() && shownStyle(formatBar_.handle()) && shownStyle(editor_)) areas.push_back(formatBar_.toolbar());
+        if (banner_.visible()) areas.push_back(banner_.target());
         if (shownStyle(editor_) && !revision_) areas.push_back(editor_);
         if (backlinks_.handle() && shownStyle(backlinks_.handle())) areas.push_back(backlinks_.target());
         if (reviewOpen_) areas.push_back(review_.handle());
@@ -1755,6 +1763,7 @@ private:
         const auto focus = study_.hasFocus() ? study_.target() : reviewOpen_ && review_.hasFocus() ? review_.handle() :
                            sortOpen_ && sort_.hasFocus() ? sort_.handle() :
                            versionsOpen_ && versions_.hasFocus() ? versions_.handle() :
+                           banner_.hasFocus() ? banner_.target() :
                            backlinks_.hasFocus() ? backlinks_.target() : GetFocus();
         auto i = static_cast<std::size_t>(std::ranges::find(areas, focus) - areas.begin());
         if (i == areas.size()) {
@@ -3132,13 +3141,75 @@ private:
         if (!quietArmed_) quietArmed_ = SetTimer(window_, quietTimer, quietDelay, nullptr) != 0;
     }
 
-    void errorActions(bool show) {
+    // chrome=new says what failed and why in a banner above the paper (U7); the footer keeps to a word.
+    void problem(Operation operation, std::optional<StoreProblem> reason) {
+        const bool save = operation == Operation::save || operation == Operation::saveView;
+        const bool unsaved = save || session_.dirty() || failedSave_;
+        Banner::Content content;
+        content.action = L"Retry";
+        content.command = retryCommand;
+        if (unsaved) content.copy = copyFileCommand;
+        const bool copied = copySavedGeneration_ && copySavedGeneration_ == session_.generation();
+        if (!reason) {
+            content.title = L"This note is too long to save.";
+            content.detail = L"Your text is safe in this window. Shorten it, or save a copy somewhere else.";
+        } else if (conflict_) {
+            content.title = L"This note changed on disk.";
+            content.detail = L"Your text is safe in this window. Keep both saves it as a new note.";
+            content.action = L"Keep both";
+            content.command = recoverCommand;
+        } else {
+            switch (operation) {
+            case Operation::save: case Operation::saveView: content.title = L"Couldn\u2019t save."; break;
+            case Operation::load: content.title = L"Couldn\u2019t open the note."; break;
+            case Operation::initialize: content.title = L"Couldn\u2019t open your library."; break;
+            case Operation::backup: content.title = L"Couldn\u2019t make the backup."; break;
+            case Operation::restoreLibrary: content.title = L"Couldn\u2019t restore the library."; break;
+            case Operation::inbox: case Operation::trashList: case Operation::history: case Operation::preview:
+                content.title = L"Couldn\u2019t read your library."; break;
+            default: content.title = L"Couldn\u2019t make that change."; break;
+            }
+            const std::wstring safe = unsaved ? L"Your text is safe in this window. " : L"";
+            const std::wstring copy = unsaved ? L", or save a copy somewhere else." : L".";
+            switch (*reason) {
+            case StoreProblem::busy:
+                content.title += L" The library is busy.";
+                content.detail = safe + L"Close the other program that uses it and retry" + copy;
+                break;
+            case StoreProblem::full:
+                content.title += L" The disk is full.";
+                content.detail = safe + L"Free some space and retry" + copy;
+                break;
+            case StoreProblem::access:
+                content.title += L" The library folder can\u2019t be reached.";
+                content.detail = safe + L"Check the folder and retry" + copy;
+                break;
+            case StoreProblem::invalid:
+                content.detail = safe + L"The library is damaged or needs a newer Paperly. Use File > Restore Library.";
+                break;
+            case StoreProblem::conflict:
+                content.detail = safe + L"It changed since it was read. Retry" + copy;
+                break;
+            default: content.detail = safe + L"Retry" + copy; break;
+            }
+        }
+        if (copied) content.detail = L"A copy is saved. The note in your library still needs attention.";
+        chromeFonts_.create(GetDpiForWindow(window_));
+        banner_.create(window_, theme_, chromeFonts_);
+        banner_.show(std::move(content));
+        bannerFor_ = operation;
+        bannerReason_ = reason;
+        status(unsaved ? L"Not saved" : L"Needs attention", false);
+    }
+
+    // hold keeps the banner while a retry is on its way: it goes when the problem has.
+    void errorActions(bool show, bool hold = false) {
         errorButtons_ = show;
         if (!show) conflict_ = false;
         EnableMenuItem(bar_, recoverCommand, MF_BYCOMMAND |
                        (lookupCommand(recoverCommand)->enabled(commandState()) ? MF_ENABLED : MF_GRAYED));
-        ShowWindow(retry_, show ? SW_SHOW : SW_HIDE);
-        ShowWindow(copyFile_, show ? SW_SHOW : SW_HIDE);
+        if (!show && !hold) banner_.hide();
+        for (const auto button : {retry_, copyFile_}) ShowWindow(button, show && !modern() ? SW_SHOW : SW_HIDE);
         layout();
     }
 
@@ -3836,7 +3907,12 @@ private:
         const auto generation = session_.generation();
         if (saveCopy(window_, readEditor(editor_)) && draft == note_.draft && generation == session_.generation()) {
             copySavedGeneration_ = generation;
-            status(errorButtons_ ? recoveredCopyStatus : L"Copy saved.");
+            if (errorButtons_ && modern()) {
+                problem(bannerFor_, bannerReason_);
+                layout();
+            } else {
+                status(errorButtons_ ? recoveredCopyStatus : L"Copy saved.");
+            }
         }
     }
 
@@ -4329,8 +4405,9 @@ private:
             return;
         }
         if (!fitsNote(text)) {
+            if (modern()) problem(Operation::save, std::nullopt);
             errorActions(true);
-            status(L"Note exceeds the size limit. Shorten it or save a copy.");
+            if (!modern()) status(L"Note exceeds the size limit. Shorten it or save a copy.");
             enableEditing(true);
             return;
         }
@@ -4353,7 +4430,15 @@ private:
     void retry() {
         if (working_) return;
         copySavedGeneration_.reset();
-        errorActions(false);
+        if (!modern()) return retryWork();
+        if (banner_.visible()) banner_.retrying();
+        retryWork();
+        // Nothing was sent: the problem is gone, or it was said again.
+        if (!working_ && !errorButtons_) errorActions(false);
+    }
+
+    void retryWork() {
+        errorActions(false, true);
         if (failedWork_ && failedWork_->operation == Operation::restoreLibrary && (loading_ || failedSave_ || !note_.id)) {
             if (session_.dirty() && !saveCopy(window_, readEditor(editor_))) return;
             enableEditing(false);
@@ -4416,13 +4501,14 @@ private:
             lastError_ = result.operation;
             failedWork_ = std::move(result.retry);
             failedTargeted_ = targeted;
-            status(copySavedGeneration_ == session_.generation() ? recoveredCopyStatus : problemText(*result.error));
+            if (modern()) problem(result.operation, result.error);
+            else status(copySavedGeneration_ == session_.generation() ? recoveredCopyStatus : problemText(*result.error));
             // Review was waiting for this save: the page, with Retry, matters more.
             if (reviewWaiting_) closeReview();
             if (sortWaiting_ || sorting) closeSort();
             closeVersions();
             errorActions(true);
-            if (conflict_) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
+            if (conflict_ && !modern()) status(L"Note changed on disk. Use File > Recover as New Note to keep both.");
             if (result.operation != Operation::load) enableEditing(true);
             if (result.operation == Operation::initialize && session_.pending() != Action::none) flush();
             return;
@@ -6065,6 +6151,9 @@ private:
         bool journal{};   // The notebook was Today's.
     };
     ChromeFonts chromeFonts_;
+    Banner banner_;
+    Operation bannerFor_{};
+    std::optional<StoreProblem> bannerReason_;
     Reader reader_;
     Palette palette_;
     FindBar findBar_;

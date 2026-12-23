@@ -15,7 +15,7 @@ from pathlib import Path
 
 from capture import EDITOR, STATUS, Harness, bind, checked, get_item, logical, post, send, state, text, until, user
 from ui_chrome import (INBOX, ROW_TRASH, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, command, marks, modern,
-                       press, press_held, row_text, rows, seed_study, selected)
+                       press, press_held, problem, row_text, rows, seed_study, selected)
 from ui_editor import EM_SETSEL, caret, save, save_png, type_text, typed
 from ui_library import (REMOVE_BOOK, accept, choose_place, find_child, focus, focused, inline_value, parts, select_title, sheet,
                         size, titles)
@@ -294,8 +294,8 @@ def refusals(h, results):
     with closing(sqlite3.connect(h.database, isolation_level=None)) as db:
         db.execute("BEGIN IMMEDIATE")
         command(frame, TODAY)
-        until(lambda: text(get_item(frame, STATUS)) not in ("Saved", "Saving…", ""), "the failure is said", 30)
-        said = text(get_item(frame, STATUS))
+        until(lambda: problem(frame), "the failure is said", 30)
+        said = problem(frame)
         db.execute("ROLLBACK")
     assert logical(text(editor)) == whole and not dated(h), "the page stays"
     command(frame, RETRY)

@@ -30,6 +30,8 @@ set_keys = bind(user, "SetKeyboardState", W.BOOL, C.POINTER(C.c_ubyte))
 current_thread = bind(kernel, "GetCurrentThreadId", W.DWORD)
 window_visible = bind(user, "IsWindowVisible", W.BOOL, window)
 window_rect = bind(user, "GetWindowRect", W.BOOL, window, C.POINTER(W.RECT))
+find_child = bind(user, "FindWindowExW", window, window, window, W.LPCWSTR, W.LPCWSTR)
+window_long = bind(user, "GetWindowLongW", C.c_long, window, C.c_int)
 get_menu = bind(user, "GetMenu", W.HANDLE, window)
 object_from_window = bind(oleacc, "AccessibleObjectFromWindow", C.c_long, window, W.DWORD, C.c_void_p,
                           C.POINTER(C.c_void_p))
@@ -180,6 +182,13 @@ def editable(frame, process, focus, start=None):
     value = text(editor)
     return (not start or value.startswith(start)) and "Saved" in text(get_item(frame, STATUS)) and \
         focus(process) == editor
+
+
+def problem(frame):
+    """What the banner above the paper says (U7), or "" while there is none. Asks for WS_VISIBLE itself:
+    on the private station IsWindowVisible is always false."""
+    found = find_child(frame, None, "Paperly.Banner", None)
+    return text(get_item(found, 1)) + " " + text(get_item(found, 2)) if found and window_long(found, -16) & 0x10000000 else ""
 
 
 def command(frame, number):
